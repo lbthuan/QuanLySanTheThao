@@ -1,4 +1,53 @@
-``
+# Hướng dẫn chạy dự án SportLink (Quản Lý Sân Thể Thao)
+
+## 🐳 Cách 1: Chạy nhanh toàn bộ dự án bằng Docker Compose (Khuyên dùng)
+
+Chỉ cần cài sẵn **Docker Desktop** (không cần cài SQL Server hay Node.js trên máy host). Hệ thống sẽ tự động khởi chạy **SQL Server 2022**, tạo database `sportlink_db`, chạy toàn bộ migration (Sprint 2 → Sprint 5, bao gồm `match_join_requests`), nạp dữ liệu mẫu và khởi động **Backend + Frontend**.
+
+### 1. (Tùy chọn) Tùy chỉnh biến môi trường
+
+Nếu muốn đổi cổng, mật khẩu SA hoặc thêm `VITE_GOOGLE_CLIENT_ID`, copy file `.env.docker.example` thành `.env` ở thư mục gốc:
+
+```powershell
+copy .env.docker.example .env
+```
+
+### 2. Khởi chạy toàn bộ hệ thống (Production mode — Nginx + Express + SQL Server)
+
+```bash
+docker compose up -d --build
+```
+
+- **Frontend (Web App):** `http://localhost:5173`
+- **Backend API:** `http://localhost:3000` (hoặc qua Nginx proxy tại `http://localhost:5173/api`)
+- **SQL Server 2022 (kết nối SSMS/Azure Data Studio):** `localhost,14333` — User: `sa`, Password mặc định: `SportLink@2026!`
+
+### 3. Chạy chế độ phát triển (Hot-Reload cả Backend & Frontend)
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+```
+
+### 4. Một số lệnh Docker hữu ích
+
+```bash
+# Xem trạng thái các container
+docker compose ps
+
+# Xem log khởi tạo DB (migration + seed) hoặc log backend
+docker compose logs db-init
+docker compose logs -f backend
+
+# Dừng hệ thống (giữ nguyên dữ liệu DB trong volume mssql_data)
+docker compose down
+
+# Dừng và xóa sạch dữ liệu DB để khởi tạo lại từ đầu
+docker compose down -v
+```
+
+---
+
+## 💻 Cách 2: Chạy thủ công trên máy local (Không dùng Docker)
 
 ### Bước 2: Cài đặt Dependencies
 

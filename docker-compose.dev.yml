@@ -1,0 +1,30 @@
+# Chế độ phát triển (Hot-Reload) cho Backend & Frontend:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+
+services:
+  backend:
+    environment:
+      NODE_ENV: development
+    command: ["npm", "run", "dev"]
+    volumes:
+      - ./backend/src:/app/src
+      - ./backend/uploads:/app/uploads
+
+  frontend:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+      target: dev
+    environment:
+      VITE_API_URL: /api
+      VITE_PROXY_TARGET: http://backend:3000
+      VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
+      CHOKIDAR_USEPOLLING: "true"
+    ports: !override
+      - "${FRONTEND_PORT:-5173}:5173"
+    volumes:
+      - ./app/src:/app/src
+      - ./app/public:/app/public
+      - ./app/index.html:/app/index.html
+      - ./app/vite.config.ts:/app/vite.config.ts
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
