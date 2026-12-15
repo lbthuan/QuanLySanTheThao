@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'url';
 import { getPool } from '../core/config/db.js';
 
 /**
@@ -53,7 +54,7 @@ export async function runMatchJoinRequestMigration(poolOrNull = null) {
   console.log('--- Hoàn thành Migration: Match Join Requests (5.1) ---');
 }
 
-if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, '/')}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   runMatchJoinRequestMigration()
     .then(() => process.exit(0))
     .catch((err) => {

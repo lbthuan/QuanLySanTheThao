@@ -1,0 +1,118 @@
+name: sportlink
+
+services:
+  db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: sportlink-db
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: ${MSSQL_PID:-Developer}
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-SportLink@2026!}
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "${MSSQL_HOST_PORT:-14333}:1433"
+    volumes:
+      - mssql_data:/var/opt/mssql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - |
+          if [ -x /opt/mssql-tools18/bin/sqlcmd ]; then
+            /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -C -Q "SELECT 1" -b -o /dev/null
+          else
+            /opt/mssql-tools/bin/sqlcmd -S localhost -U sa -P "$$MSSQL_SA_PASSWORD" -Q "SELECT 1" -b -o /dev/null
+          fi
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 20s
+    networks:
+      - sportlink-net
+
+  db-init:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: sportlink-db-init
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      TZ: Asia/Ho_Chi_Minh
+      DB_SERVER: db
+      DB_PORT: "1433"
+      DB_NAME: ${DB_NAME:-sportlink_db}
+      DB_USER: sa
+      DB_PASSWORD: ${MSSQL_SA_PASSWORD:-SportLink@2026!}
+      RUN_SEED: ${RUN_SEED:-true}
+    command: ["npm", "run", "db:init:docker"]
+    networks:
+      - sportlink-net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: sportlink-backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
+    environment:
+      PORT: "3000"
+      NODE_ENV: ${NODE_ENV:-production}
+      TZ: Asia/Ho_Chi_Minh
+      DB_SERVER: db
+      DB_PORT: "1433"
+      DB_NAME: ${DB_NAME:-sportlink_db}
+      DB_USER: sa
+      DB_PASSWORD: ${MSSQL_SA_PASSWORD:-SportLink@2026!}
+      JWT_SECRET: ${JWT_SECRET:-sportlink_docker_jwt_secret_2026}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-sportlink_payment_hmac_secret_2026}
+    ports:
+      - "${BACKEND_PORT:-3000}:3000"
+    volumes:
+      - ./backend/uploads:/app/uploads
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - fetch('http://localhost:3000/').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - sportlink-net
+
+  frontend:
+    build:
+      context: ./app
+      dockerfile: Dockerfile
+      target: production
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api}
+        VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
+    container_name: sportlink-frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-5173}:80"
+    networks:
+      - sportlink-net
+
+volumes:
+  mssql_data:
+
+networks:
+  sportlink-net:
+    driver: bridge

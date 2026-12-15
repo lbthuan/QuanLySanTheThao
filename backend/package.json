@@ -11,6 +11,7 @@
     "db:migrate:reputation": "node --env-file=.env src/scripts/migrate_reputation.js",
     "db:migrate:joinrequests": "node --env-file=.env src/scripts/migrate_match_join_requests.js",
     "db:migrate:sprint4": "node --env-file=.env src/scripts/migrate_sprint4_luan.js",
+    "db:init:docker": "node src/scripts/docker_init_db.js",
     "db:seed": "node --env-file=.env src/scripts/seed_sprint2.js",
     "test:sprint2": "node --env-file=.env src/scripts/test_sprint2_specs.js",
     "test:tc01": "node --env-file=.env src/scripts/test_tc01_dynamic_pricing.js",

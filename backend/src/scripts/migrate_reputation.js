@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'url';
 import { getPool } from '../core/config/db.js';
 
 export async function runReputationMigration() {
@@ -82,7 +83,7 @@ export async function runReputationMigration() {
   console.log('--- Hoàn thành Migration: User Reputation Management ---');
 }
 
-if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, '/')}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   runReputationMigration()
     .then(() => process.exit(0))
     .catch((err) => {
