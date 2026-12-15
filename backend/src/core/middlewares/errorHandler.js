@@ -13,6 +13,12 @@ export function errorHandler(err, req, res, next) {
     message = 'Dữ liệu đã tồn tại trong hệ thống (email hoặc mã bị trùng lặp).';
   }
 
+  // Xử lý lỗi giới hạn tải tệp của Multer
+  if (err.code === 'LIMIT_FILE_SIZE') {
+    statusCode = 400;
+    message = 'Kích thước tệp tải lên vượt quá giới hạn cho phép.';
+  }
+
   // Xử lý lỗi cú pháp JSON trong body request
   if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
     statusCode = 400;

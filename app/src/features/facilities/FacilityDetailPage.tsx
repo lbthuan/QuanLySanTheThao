@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import { useParams, Link, useSearchParams } from "react-router";
+import { useParams, Link, useSearchParams, useNavigate } from "react-router";
 import {
   getPublicFacilitiesApi,
   getPublicFacilityDetailApi,
@@ -18,6 +18,7 @@ import {
   type CourtAvailabilityResponse,
   type BookingQuoteResponse,
 } from "../booking/booking.api";
+import OpenOpponentMatchesSection from "../booking/OpenOpponentMatchesSection";
 import FacilityReviewSection from "../reputation/FacilityReviewSection";
 import { reputationApi, type FacilityReviewsData } from "../reputation/reputationApi";
 import { useAuthStore } from "../../shared/stores/authStore";
@@ -184,6 +185,7 @@ export { getMediaUrl };
 export default function FacilityDetailPage() {
   const { id } = useParams<{ id: string }>();
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const targetCourtId = Number(searchParams.get("courtId")) || null;
 
   const numericId = Number(id) || 1;
@@ -1640,9 +1642,10 @@ export default function FacilityDetailPage() {
                 </div>
               </div>
 
-              {/* Hiển thị các khung giờ đã có người đặt hoặc bảo trì trong ngày */}
+              {/* Hiển thị các khung giờ đã có người đặt, kèo đang tìm đối thủ hoặc bảo trì trong ngày */}
               {courtAvailability &&
                 (courtAvailability.bookedSlots.length > 0 ||
+                  (courtAvailability.openOpponentMatches?.length || 0) > 0 ||
                   courtAvailability.maintenanceSlots.length > 0) && (
                   <div className="p-3 rounded-2xl bg-gray-50 border border-gray-200 text-xs space-y-1.5">
                     {courtAvailability.bookedSlots.length > 0 && (
@@ -1662,6 +1665,25 @@ export default function FacilityDetailPage() {
                         </div>
                       </div>
                     )}
+
+                    {/* Hiển thị các kèo đang tìm đối thủ ngay dưới dòng khung giờ đã đặt */}
+                    <OpenOpponentMatchesSection
+                      matches={courtAvailability.openOpponentMatches || []}
+                      bookingDate={bookingDate}
+                      selectedStartTime={bookingStartTime}
+                      selectedEndTime={bookingEndTime}
+                      currentUserId={user?.id}
+                      onSelectMatch={(match) => {
+                        setBookingCourt(null);
+                        const isHost = user && Number(user.id) === Number(match.hostId);
+                        navigate(
+                          isHost
+                            ? `/matches?matchId=${match.matchId}`
+                            : `/matches?matchId=${match.matchId}&action=join`
+                        );
+                      }}
+                    />
+
                     {courtAvailability.maintenanceSlots.length > 0 && (
                       <div>
                         <span className="font-bold text-amber-800 block mb-1">

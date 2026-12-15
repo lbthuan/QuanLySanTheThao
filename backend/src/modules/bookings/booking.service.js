@@ -15,10 +15,16 @@ export const HOLD_DURATION_MINUTES = 10;
 export const HOLD_DURATION_SECONDS = HOLD_DURATION_MINUTES * 60;
 
 /**
+ * [Quy tắc chuyển trạng thái theo thời gian thực]
+ * Số phút tối đa được phép Check-in trước giờ chơi trong lịch đặt sân.
+ */
+export const CHECKIN_EARLY_WINDOW_MINUTES = 30;
+
+/**
  * Điều kiện SQL xác định một booking còn chiếm khung giờ của sân.
  * HOLD chỉ chặn khi còn hạn; CANCELLED / NO-SHOW / EXPIRED đã giải phóng khung giờ.
  */
-export const BLOCKING_BOOKING_CONDITION = `status IN ('HOLD', 'PENDING', 'CONFIRMED', 'CHECKED-IN', 'COMPLETED')
+export const BLOCKING_BOOKING_CONDITION = `status IN ('HOLD', 'PENDING', 'CONFIRMED', 'CHECKED-IN', 'PLAYING', 'COMPLETED')
         AND (status <> 'HOLD' OR hold_expires_at IS NULL OR hold_expires_at > GETDATE())`;
 
 /**
@@ -60,6 +66,103 @@ export function formatDateStr(val) {
     return `${y}-${m}-${d}`;
   }
   return String(val).slice(0, 10);
+}
+
+/**
+ * Ghép ngày ("YYYY-MM-DD") và giờ ("HH:mm") thành đối tượng Date theo giờ địa phương.
+ */
+export function buildLocalSlotDateTime(bookingDate, timeStr) {
+  const datePart = formatDateStr(bookingDate);
+  const timePart = formatTimeStr(timeStr);
+  const [year, month, day] = datePart.split('-').map(Number);
+  const [hour, minute] = timePart.split(':').map(Number);
+  return new Date(year, (month || 1) - 1, day || 1, hour || 0, minute || 0, 0, 0);
+}
+
+/**
+ * Định dạng Date địa phương dạng "HH:mm ngày DD/MM/YYYY" phục vụ thông báo lỗi.
+ */
+function formatLocalTimeDateVi(dt) {
+  const hh = String(dt.getHours()).padStart(2, '0');
+  const mm = String(dt.getMinutes()).padStart(2, '0');
+  const dd = String(dt.getDate()).padStart(2, '0');
+  const mo = String(dt.getMonth() + 1).padStart(2, '0');
+  const yyyy = dt.getFullYear();
+  return `${hh}:${mm} ngày ${dd}/${mo}/${yyyy}`;
+}
+
+/**
+ * Kiểm tra ràng buộc thời gian thực cho các thao tác chuyển trạng thái ở vai trò quản lý:
+ * 1. PLAYING (Đang chơi): thời gian thực phải nằm trong khung giờ đặt sân [slotStart, slotEnd).
+ * 2. CHECKED-IN (Đã check-in): chỉ được check-in trước tối đa 30 phút so với giờ bắt đầu và trước khi hết giờ [slotStart - 30p, slotEnd).
+ * 3. NO-SHOW (Khách không đến): chỉ được đánh dấu sau khi đã hết giờ đặt sân (now >= slotEnd).
+ */
+export function validateBookingStatusTimeWindow(
+  targetStatus,
+  bookingDate,
+  startTime,
+  endTime,
+  now = new Date()
+) {
+  const cleanTarget = String(targetStatus || '').toUpperCase();
+  if (!['CHECKED-IN', 'PLAYING', 'NO-SHOW'].includes(cleanTarget)) {
+    return;
+  }
+
+  const slotStart = buildLocalSlotDateTime(bookingDate, startTime);
+  const slotEnd = buildLocalSlotDateTime(bookingDate, endTime);
+  if (Number.isNaN(slotStart.getTime()) || Number.isNaN(slotEnd.getTime())) {
+    throw new AppError('Không xác định được khung giờ đặt sân để kiểm tra trạng thái.', 400);
+  }
+
+  const nowMs = now.getTime();
+  const startMs = slotStart.getTime();
+  const endMs = slotEnd.getTime();
+  const dateLabel = formatDateStr(bookingDate).split('-').reverse().join('/');
+  const startLabel = formatTimeStr(startTime);
+  const endLabel = formatTimeStr(endTime);
+
+  if (cleanTarget === 'CHECKED-IN') {
+    const earliestCheckIn = new Date(startMs - CHECKIN_EARLY_WINDOW_MINUTES * 60 * 1000);
+    if (nowMs < earliestCheckIn.getTime()) {
+      throw new AppError(
+        `Chưa đến thời gian check-in. Chỉ được chuyển sang Đã check-in trước tối đa ${CHECKIN_EARLY_WINDOW_MINUTES} phút so với giờ chơi (mở từ ${formatLocalTimeDateVi(earliestCheckIn)}).`,
+        400
+      );
+    }
+    if (nowMs >= endMs) {
+      throw new AppError(
+        `Khung giờ đặt sân (${startLabel} - ${endLabel} ngày ${dateLabel}) đã kết thúc. Không thể chuyển sang trạng thái Đã check-in.`,
+        400
+      );
+    }
+    return;
+  }
+
+  if (cleanTarget === 'PLAYING') {
+    if (nowMs < startMs) {
+      throw new AppError(
+        `Chưa đến giờ chơi (${startLabel} - ${endLabel} ngày ${dateLabel}). Chỉ được chuyển sang trạng thái Đang chơi khi thời gian thực trùng với khung giờ đặt sân.`,
+        400
+      );
+    }
+    if (nowMs >= endMs) {
+      throw new AppError(
+        `Khung giờ chơi (${startLabel} - ${endLabel} ngày ${dateLabel}) đã kết thúc. Không thể chuyển sang trạng thái Đang chơi.`,
+        400
+      );
+    }
+    return;
+  }
+
+  if (cleanTarget === 'NO-SHOW') {
+    if (nowMs < endMs) {
+      throw new AppError(
+        `Chưa hết giờ đặt sân (kết thúc lúc ${endLabel} ngày ${dateLabel}). Chỉ được chuyển sang trạng thái Khách không đến (No-show) sau khi hết giờ đặt sân.`,
+        400
+      );
+    }
+  }
 }
 
 /**
@@ -416,13 +519,111 @@ export async function getCourtAvailability(query = {}) {
     .input('courtId', courtId)
     .input('bookingDate', date)
     .query(`
-      SELECT booking_id, start_time, end_time, status
+      SELECT booking_id, match_id, start_time, end_time, status
       FROM bookings
       WHERE court_id = @courtId
         AND booking_date = @bookingDate
         AND ${BLOCKING_BOOKING_CONDITION}
       ORDER BY start_time ASC
     `);
+
+  // Lấy các kèo đang tìm đối thủ (FIND_OPPONENT & OPEN) tại sân này trong ngày đã chọn
+  let openOpponentMatches = [];
+  try {
+    const oppMatchesRes = await pool
+      .request()
+      .input('courtId', courtId)
+      .input('bookingDate', date)
+      .query(`
+        SELECT
+          m.match_id,
+          m.title,
+          m.match_type,
+          m.status,
+          m.creator_id,
+          u.full_name AS host_name,
+          ISNULL(u.reputation_score, 5.0) AS host_reputation,
+          m.team_name,
+          m.level,
+          m.cost_split_type,
+          m.total_court_cost,
+          m.estimated_cost_per_person,
+          ISNULL(m.current_players, 1) AS current_players,
+          ISNULL(m.max_players, 2) AS max_players,
+          m.start_clock,
+          m.end_clock,
+          m.start_time,
+          m.end_time,
+          s.sport_name,
+          b.booking_id,
+          b.start_time AS booking_start_time,
+          b.end_time AS booking_end_time,
+          b.status AS booking_status
+        FROM matches m
+        LEFT JOIN users u ON m.creator_id = u.user_id
+        LEFT JOIN sports s ON m.sport_id = s.sport_id
+        OUTER APPLY (
+          SELECT TOP 1 bk.booking_id, bk.start_time, bk.end_time, bk.status, bk.hold_expires_at
+          FROM bookings bk
+          WHERE bk.match_id = m.match_id
+          ORDER BY bk.booking_id DESC
+        ) b
+        WHERE m.court_id = @courtId
+          AND CAST(ISNULL(m.booking_date, m.start_time) AS DATE) = CAST(@bookingDate AS DATE)
+          AND UPPER(ISNULL(m.match_type, '')) = 'FIND_OPPONENT'
+          AND UPPER(ISNULL(m.status, 'OPEN')) = 'OPEN'
+          AND ISNULL(m.current_players, 1) < ISNULL(m.max_players, 2)
+          AND (
+            b.booking_id IS NULL
+            OR (
+              b.status IN ('HOLD', 'PENDING', 'CONFIRMED', 'CHECKED-IN', 'PLAYING')
+              AND (b.status <> 'HOLD' OR b.hold_expires_at IS NULL OR b.hold_expires_at > GETDATE())
+            )
+          )
+        ORDER BY ISNULL(b.start_time, CAST(m.start_time AS TIME)) ASC
+      `);
+
+    openOpponentMatches = oppMatchesRes.recordset.map((m) => {
+      const resolvedSport = m.sport_name || court.sport_name || 'Thể thao';
+      const resolvedStart = m.booking_start_time
+        ? formatTimeStr(m.booking_start_time)
+        : m.start_clock
+          ? String(m.start_clock).slice(0, 5)
+          : formatTimeStr(m.start_time);
+      const resolvedEnd = m.booking_end_time
+        ? formatTimeStr(m.booking_end_time)
+        : m.end_clock
+          ? String(m.end_clock).slice(0, 5)
+          : formatTimeStr(m.end_time);
+
+      return {
+        matchId: Number(m.match_id),
+        bookingId: m.booking_id ? Number(m.booking_id) : null,
+        title:
+          m.title ||
+          `Tìm đối thủ ${resolvedSport}${m.team_name ? ` — ${m.team_name}` : ''} (${resolvedStart})`,
+        matchType: 'FIND_OPPONENT',
+        status: String(m.status || 'OPEN').toUpperCase(),
+        hostId: Number(m.creator_id),
+        hostName: m.host_name || 'Chủ kèo',
+        hostReputation: Number(m.host_reputation ?? 5.0),
+        teamName: m.team_name || '',
+        sportName: resolvedSport,
+        level: m.level || 'Mọi trình độ',
+        costSplitType: m.cost_split_type || '50_50',
+        totalCourtCost: Number(m.total_court_cost || 0),
+        estimatedCostPerPerson: Number(m.estimated_cost_per_person || 0),
+        currentPlayers: Number(m.current_players || 1),
+        maxPlayers: Number(m.max_players || 2),
+        bookingDate: date,
+        startTime: resolvedStart,
+        endTime: resolvedEnd,
+      };
+    });
+  } catch {
+    // Bỏ qua an toàn nếu bảng matches chưa chạy migration mở rộng cột
+    openOpponentMatches = [];
+  }
 
   const maintRes = await pool
     .request()
@@ -462,10 +663,12 @@ export async function getCourtAvailability(query = {}) {
     })),
     bookedSlots: bookingsRes.recordset.map((b) => ({
       bookingId: b.booking_id,
+      matchId: b.match_id ? Number(b.match_id) : null,
       startTime: formatTimeStr(b.start_time),
       endTime: formatTimeStr(b.end_time),
       status: b.status,
     })),
+    openOpponentMatches,
     maintenanceSlots: maintRes.recordset.map((m) => ({
       maintenanceId: m.maintenance_id,
       startTime: formatTimeStr(m.start_time),
@@ -1625,13 +1828,18 @@ export async function createBooking(data, actorUser = null) {
         isHoliday
       );
 
-      // Người chơi đặt online: giữ chỗ 10 phút (HOLD) chờ thanh toán; Owner/Staff đặt tại quầy chọn CONFIRMED / CHECKED-IN
+      // Người chơi đặt online: giữ chỗ 10 phút (HOLD) chờ thanh toán; Owner/Staff đặt tại quầy chọn CONFIRMED / CHECKED-IN / PLAYING
       let cleanStatus = 'HOLD';
       if (actorRole === 'owner' || actorRole === 'staff') {
         const requestedStatus = (status || 'CONFIRMED').toUpperCase();
-        cleanStatus = ['PENDING', 'CONFIRMED', 'CHECKED-IN'].includes(requestedStatus)
+        cleanStatus = ['PENDING', 'CONFIRMED', 'CHECKED-IN', 'PLAYING'].includes(requestedStatus)
           ? requestedStatus
           : 'CONFIRMED';
+
+        // Kiểm tra ràng buộc thời gian thực nếu tạo đơn tại quầy với trạng thái CHECKED-IN / PLAYING
+        if (cleanStatus === 'CHECKED-IN' || cleanStatus === 'PLAYING') {
+          validateBookingStatusTimeWindow(cleanStatus, cleanDate, cleanStart, cleanEnd);
+        }
       }
 
       const finalDeposit =
@@ -2704,8 +2912,8 @@ export async function rejectOnlineBooking(bookingId, data = {}, actorUser = null
 }
 
 /**
- * Cập nhật trạng thái booking (PENDING, CONFIRMED, CHECKED-IN, COMPLETED, CANCELLED, NO-SHOW).
- * Có kiểm tra luồng trạng thái hợp lệ (State Machine) và chỉ thu phần tiền còn thiếu (tránh nhân đôi tiền cọc).
+ * Cập nhật trạng thái booking (PENDING, CONFIRMED, CHECKED-IN, PLAYING, COMPLETED, CANCELLED, NO-SHOW).
+ * Có kiểm tra luồng trạng thái hợp lệ (State Machine), ràng buộc thời gian thực và chỉ thu phần tiền còn thiếu.
  */
 export async function updateBooking(bookingId, data, actorUser = null) {
   const cleanStatus = (data.status || '').toUpperCase();
@@ -2714,6 +2922,7 @@ export async function updateBooking(bookingId, data, actorUser = null) {
     'PENDING',
     'CONFIRMED',
     'CHECKED-IN',
+    'PLAYING',
     'COMPLETED',
     'CANCELLED',
     'NO-SHOW',
@@ -2757,14 +2966,15 @@ export async function updateBooking(bookingId, data, actorUser = null) {
 
   // Kiểm tra luồng chuyển trạng thái hợp lệ (State Machine)
   const allowedTransitions = {
-    HOLD: ['CONFIRMED', 'CHECKED-IN', 'CANCELLED', 'EXPIRED'],
+    HOLD: ['CONFIRMED', 'CHECKED-IN', 'PLAYING', 'CANCELLED', 'EXPIRED'],
     EXPIRED: ['EXPIRED', 'CONFIRMED', 'CANCELLED'],
-    PENDING: ['CONFIRMED', 'CHECKED-IN', 'COMPLETED', 'CANCELLED', 'NO-SHOW'],
-    CONFIRMED: ['CHECKED-IN', 'COMPLETED', 'CANCELLED', 'NO-SHOW'],
-    'CHECKED-IN': ['COMPLETED', 'CANCELLED'],
+    PENDING: ['CONFIRMED', 'CHECKED-IN', 'PLAYING', 'COMPLETED', 'CANCELLED', 'NO-SHOW'],
+    CONFIRMED: ['CHECKED-IN', 'PLAYING', 'COMPLETED', 'CANCELLED', 'NO-SHOW'],
+    'CHECKED-IN': ['PLAYING', 'COMPLETED', 'CANCELLED'],
+    PLAYING: ['COMPLETED', 'CANCELLED'],
     COMPLETED: ['COMPLETED'], // Đơn đã hoàn thành không chuyển ngược lại
     CANCELLED: ['CANCELLED'], // Đơn đã hủy không chuyển sang hoàn thành
-    'NO-SHOW': ['NO-SHOW', 'CONFIRMED', 'CHECKED-IN'],
+    'NO-SHOW': ['NO-SHOW'], // Đơn đã chốt No-show sau khi hết giờ không chuyển ngược lại
   };
 
   if (
@@ -2774,6 +2984,16 @@ export async function updateBooking(bookingId, data, actorUser = null) {
     throw new AppError(
       `Không thể chuyển trạng thái đơn từ "${currentStatus}" sang "${cleanStatus}".`,
       400
+    );
+  }
+
+  // Kiểm tra ràng buộc thời gian thực cho CHECKED-IN (tối đa trước 30p), PLAYING (đang trong giờ) và NO-SHOW (sau hết giờ)
+  if (cleanStatus !== currentStatus) {
+    validateBookingStatusTimeWindow(
+      cleanStatus,
+      currentBooking.booking_date,
+      currentBooking.start_time,
+      currentBooking.end_time
     );
   }
 
@@ -2929,8 +3149,12 @@ export async function updateBooking(bookingId, data, actorUser = null) {
         content: `Chủ sân đã xác nhận lịch đặt sân "${courtLabel}" ngày ${dateLabel} (${timeLabel}). Hãy đến đúng giờ để check-in nhé!`,
       },
       'CHECKED-IN': {
-        title: `🏃 Check-in thành công đơn #SPL-${bookingId}`,
-        content: `Bạn đã check-in nhận sân "${courtLabel}" (${dateLabel} ${timeLabel}). Chúc bạn có trận đấu tuyệt vời!`,
+        title: `✅ Check-in thành công đơn #SPL-${bookingId}`,
+        content: `Bạn đã check-in tại sân "${courtLabel}" (${dateLabel} ${timeLabel}). Vui lòng chuẩn bị vào sân đúng giờ nhé!`,
+      },
+      PLAYING: {
+        title: `🏃 Bắt đầu thi đấu đơn #SPL-${bookingId}`,
+        content: `Lịch đặt sân "${courtLabel}" (${dateLabel} ${timeLabel}) đã chuyển sang trạng thái Đang chơi. Chúc bạn có trận đấu tuyệt vời!`,
       },
       COMPLETED: {
         title: `🏆 Hoàn tất đơn đặt sân #SPL-${bookingId}`,
@@ -3183,7 +3407,7 @@ export async function settleRemainingBalance(bookingId, data = {}, actorUser = n
     const newPaidTotal = Math.min(totalPrice, alreadyPaid + requestedAmount);
     const nextPaymentStatus = newPaidTotal >= totalPrice ? 'PAID' : 'DEPOSIT_PAID';
     const nextBookingStatus =
-      data.markCompleted && ['CONFIRMED', 'CHECKED-IN', 'PENDING'].includes(currentStatus)
+      data.markCompleted && ['CONFIRMED', 'CHECKED-IN', 'PLAYING', 'PENDING'].includes(currentStatus)
         ? 'COMPLETED'
         : currentStatus === 'HOLD' || currentStatus === 'PENDING'
           ? 'CONFIRMED'

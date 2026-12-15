@@ -10,6 +10,7 @@
     "db:migrate": "node --env-file=.env src/scripts/migrate_sprint2.js",
     "db:migrate:reputation": "node --env-file=.env src/scripts/migrate_reputation.js",
     "db:migrate:joinrequests": "node --env-file=.env src/scripts/migrate_match_join_requests.js",
+    "db:migrate:teamrequests": "node --env-file=.env src/scripts/migrate_team_join_requests.js",
     "db:migrate:sprint4": "node --env-file=.env src/scripts/migrate_sprint4_luan.js",
     "db:init:docker": "node src/scripts/docker_init_db.js",
     "db:seed": "node --env-file=.env src/scripts/seed_sprint2.js",

@@ -194,7 +194,7 @@ export async function getRevenueDashboard(user, query = {}) {
       SELECT 
         SUM(
           CASE 
-            WHEN b.status IN ('COMPLETED', 'CONFIRMED', 'CHECKED-IN') THEN ISNULL(b.total_price, 0)
+            WHEN b.status IN ('COMPLETED', 'CONFIRMED', 'CHECKED-IN', 'PLAYING') THEN ISNULL(b.total_price, 0)
             WHEN b.status = 'NO-SHOW' THEN ISNULL(b.deposit_amount, 0)
             ELSE 0
           END
@@ -262,7 +262,7 @@ export async function getRevenueDashboard(user, query = {}) {
       totalRevenue += price;
       completedBookings += 1;
       totalDeposit += dep;
-    } else if (st === 'CONFIRMED' || st === 'CHECKED-IN') {
+    } else if (st === 'CONFIRMED' || st === 'CHECKED-IN' || st === 'PLAYING') {
       totalRevenue += price;
       confirmedBookings += 1;
       totalDeposit += dep;
@@ -306,7 +306,7 @@ export async function getRevenueDashboard(user, query = {}) {
   const addBookingToChartItem = (item, b) => {
     const st = (b.status || '').toUpperCase();
     item.bookingCount += 1;
-    if (['COMPLETED', 'CONFIRMED', 'CHECKED-IN'].includes(st)) {
+    if (['COMPLETED', 'CONFIRMED', 'CHECKED-IN', 'PLAYING'].includes(st)) {
       item.revenue += Number(b.total_price || 0);
       item.completedCount += 1;
     } else if (st === 'NO-SHOW') {
@@ -443,7 +443,7 @@ export async function getRevenueDashboard(user, query = {}) {
     if (!entry) return;
     const st = (b.status || '').toUpperCase();
     entry.bookingCount += 1;
-    if (['COMPLETED', 'CONFIRMED', 'CHECKED-IN'].includes(st)) {
+    if (['COMPLETED', 'CONFIRMED', 'CHECKED-IN', 'PLAYING'].includes(st)) {
       entry.completedCount += 1;
       entry.revenue += Number(b.total_price || 0);
     } else if (st === 'CANCELLED') {

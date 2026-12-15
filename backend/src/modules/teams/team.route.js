@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import jwt from 'jsonwebtoken';
 import { verifyToken, checkAccountStatus } from '../../core/middlewares/auth.js';
+import { uploadTeamCvMiddleware } from '../../core/middlewares/upload.js';
 import { getJwtSecret } from '../../core/utils/crypto.js';
 import * as teamController from './team.controller.js';
 
@@ -37,7 +38,10 @@ router.get('/', optionalAuth, teamController.getTeams);
 router.get('/invitations/mine', verifyToken, checkAccountStatus, teamController.getMyInvitations);
 router.post('/invitations/:invitationId/respond', verifyToken, checkAccountStatus, teamController.respondInvitation);
 router.get('/users/search', verifyToken, checkAccountStatus, teamController.searchInvitableUsers);
-router.post('/join-by-code', verifyToken, checkAccountStatus, teamController.joinTeamByCode);
+
+// Xin gia nhập đội bằng CV cá nhân & Đội trưởng duyệt/từ chối
+router.get('/join-requests/mine', verifyToken, checkAccountStatus, teamController.getMyJoinRequests);
+router.get('/join-requests/manage', verifyToken, checkAccountStatus, teamController.getCaptainJoinRequests);
 
 // Thách đấu (S4-11)
 router.post('/challenges', verifyToken, checkAccountStatus, teamController.createChallenge);
@@ -52,6 +56,10 @@ router.post('/results/:resultId/confirm', verifyToken, checkAccountStatus, teamC
 router.post('/', verifyToken, checkAccountStatus, teamController.createTeam);
 router.get('/:id', optionalAuth, teamController.getTeamDetail);
 router.put('/:id', verifyToken, checkAccountStatus, teamController.updateTeam);
+router.post('/:id/join-requests', verifyToken, checkAccountStatus, uploadTeamCvMiddleware.single('cvFile'), teamController.submitJoinRequest);
+router.get('/:id/join-requests', verifyToken, checkAccountStatus, teamController.getTeamJoinRequests);
+router.post('/:id/join-requests/:requestId/respond', verifyToken, checkAccountStatus, teamController.respondJoinRequest);
+router.delete('/:id/join-requests/:requestId', verifyToken, checkAccountStatus, teamController.cancelJoinRequest);
 router.post('/:id/invitations', verifyToken, checkAccountStatus, teamController.inviteMember);
 router.patch('/:id/members/:userId/role', verifyToken, checkAccountStatus, teamController.updateMemberRole);
 router.delete('/:id/members/:userId', verifyToken, checkAccountStatus, teamController.removeMember);

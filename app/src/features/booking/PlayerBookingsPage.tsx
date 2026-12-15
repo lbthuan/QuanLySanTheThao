@@ -37,7 +37,8 @@ const STATUS_TABS = [
   { key: "HOLD", label: "Đang giữ chỗ" },
   { key: "PENDING", label: "Chờ xác nhận" },
   { key: "CONFIRMED", label: "Đã xác nhận" },
-  { key: "CHECKED-IN", label: "Đang chơi" },
+  { key: "CHECKED-IN", label: "Đã check-in" },
+  { key: "PLAYING", label: "Đang chơi" },
   { key: "COMPLETED", label: "Hoàn thành" },
   { key: "CANCELLED", label: "Đã hủy / Hoàn tiền" },
 ] as const;
@@ -69,8 +70,13 @@ function getStatusBadge(status: string) {
       };
     case "CHECKED-IN":
       return {
-        label: "Đang nhận sân thi đấu",
-        cls: "bg-blue-50 text-blue-700 border-blue-200",
+        label: "Đã check-in",
+        cls: "bg-cyan-50 text-cyan-700 border-cyan-200",
+      };
+    case "PLAYING":
+      return {
+        label: "Đang chơi",
+        cls: "bg-emerald-50 text-emerald-700 border-emerald-200",
       };
     case "COMPLETED":
       return {
@@ -267,7 +273,7 @@ export default function PlayerBookingsPage() {
   const kpiStats = useMemo(() => {
     const totalCount = bookings.length;
     const activeUpcomingCount = bookings.filter((b) =>
-      ["HOLD", "PENDING", "CONFIRMED", "CHECKED-IN"].includes(
+      ["HOLD", "PENDING", "CONFIRMED", "CHECKED-IN", "PLAYING"].includes(
         (b.status || "").toUpperCase(),
       ),
     ).length;

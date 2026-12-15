@@ -50,7 +50,7 @@ export async function createTeam(req, res, next) {
     const team = await teamService.createTeam(req.body || {}, req.user);
     res.status(201).json({
       success: true,
-      message: `Tạo đội bóng "${team.teamName}" thành công! Mã mời: ${team.inviteCode}`,
+      message: `Tạo đội bóng "${team.teamName}" thành công!`,
       data: team,
     });
   } catch (err) {
@@ -71,13 +71,83 @@ export async function updateTeam(req, res, next) {
   }
 }
 
-export async function joinTeamByCode(req, res, next) {
+export async function submitJoinRequest(req, res, next) {
   try {
-    const team = await teamService.joinTeamByInviteCode(req.body?.inviteCode, req.user);
+    const data = await teamService.submitTeamJoinRequest(
+      req.params.id,
+      req.body || {},
+      req.file || null,
+      req.user
+    );
+    res.status(201).json({
+      success: true,
+      message: `Đã gửi CV xin gia nhập đội "${data.teamName}"! Vui lòng chờ Đội trưởng xem xét duyệt.`,
+      data,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getMyJoinRequests(req, res, next) {
+  try {
+    const list = await teamService.getMyTeamJoinRequests(req.user);
+    res.json({ success: true, data: list });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getCaptainJoinRequests(req, res, next) {
+  try {
+    const list = await teamService.getCaptainTeamJoinRequests(req.query || {}, req.user);
+    res.json({ success: true, data: list });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function getTeamJoinRequests(req, res, next) {
+  try {
+    const list = await teamService.getTeamJoinRequestsForCaptain(req.params.id, req.user);
+    res.json({ success: true, data: list });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function respondJoinRequest(req, res, next) {
+  try {
+    const data = await teamService.respondToTeamJoinRequest(
+      req.params.id,
+      req.params.requestId,
+      req.body || {},
+      req.user
+    );
     res.json({
       success: true,
-      message: `Bạn đã gia nhập đội "${team.teamName}" thành công!`,
-      data: team,
+      message:
+        data.status === 'APPROVED'
+          ? `Đã duyệt ${data.applicantName} chính thức gia nhập đội "${data.teamName}"!`
+          : `Đã từ chối đơn xin gia nhập của ${data.applicantName}.`,
+      data,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function cancelJoinRequest(req, res, next) {
+  try {
+    const data = await teamService.cancelMyTeamJoinRequest(
+      req.params.id,
+      req.params.requestId,
+      req.user
+    );
+    res.json({
+      success: true,
+      message: 'Đã hủy đơn xin gia nhập đội bóng.',
+      data,
     });
   } catch (err) {
     next(err);

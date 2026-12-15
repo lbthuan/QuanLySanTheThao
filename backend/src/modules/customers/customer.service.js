@@ -82,13 +82,13 @@ export async function getCustomerList(user, query = {}) {
       cust.created_at,
       COUNT(b.booking_id) AS total_bookings,
       SUM(CASE WHEN b.status = 'COMPLETED' THEN 1 ELSE 0 END) AS completed_bookings,
-      SUM(CASE WHEN b.status IN ('COMPLETED', 'CONFIRMED', 'CHECKED-IN') THEN 1 ELSE 0 END) AS successful_bookings,
-      SUM(CASE WHEN b.status IN ('CONFIRMED', 'CHECKED-IN', 'PENDING') AND b.booking_date >= @todayStr THEN 1 ELSE 0 END) AS active_bookings,
-      SUM(CASE WHEN b.status IN ('CONFIRMED', 'CHECKED-IN', 'PENDING') AND b.booking_date = @todayStr THEN 1 ELSE 0 END) AS today_active_bookings,
+      SUM(CASE WHEN b.status IN ('COMPLETED', 'CONFIRMED', 'CHECKED-IN', 'PLAYING') THEN 1 ELSE 0 END) AS successful_bookings,
+      SUM(CASE WHEN b.status IN ('CONFIRMED', 'CHECKED-IN', 'PLAYING', 'PENDING') AND b.booking_date >= @todayStr THEN 1 ELSE 0 END) AS active_bookings,
+      SUM(CASE WHEN b.status IN ('CONFIRMED', 'CHECKED-IN', 'PLAYING', 'PENDING') AND b.booking_date = @todayStr THEN 1 ELSE 0 END) AS today_active_bookings,
       SUM(CASE WHEN b.status IN ('CONFIRMED', 'PENDING') AND b.booking_date >= @todayStr AND ISNULL(b.deposit_amount, 0) = 0 THEN 1 ELSE 0 END) AS unpaid_deposit_bookings,
       SUM(CASE WHEN b.status = 'CANCELLED' THEN 1 ELSE 0 END) AS cancelled_bookings,
       SUM(CASE WHEN b.status = 'NO-SHOW' THEN 1 ELSE 0 END) AS noshow_bookings,
-      SUM(CASE WHEN b.status IN ('COMPLETED', 'CONFIRMED', 'CHECKED-IN') THEN ISNULL(b.total_price, 0) ELSE 0 END) AS total_spent,
+      SUM(CASE WHEN b.status IN ('COMPLETED', 'CONFIRMED', 'CHECKED-IN', 'PLAYING') THEN ISNULL(b.total_price, 0) ELSE 0 END) AS total_spent,
       MAX(b.booking_date) AS last_booking_date
     FROM customers cust
     INNER JOIN bookings b ON (
@@ -276,12 +276,12 @@ export async function getCustomerHistory(user, customerId) {
   const totalBookings = bookings.length;
   const completedBookings = bookings.filter((b) => b.status === 'COMPLETED').length;
   const successfulBookings = bookings.filter((b) =>
-    ['COMPLETED', 'CONFIRMED', 'CHECKED-IN'].includes(b.status)
+    ['COMPLETED', 'CONFIRMED', 'CHECKED-IN', 'PLAYING'].includes(b.status)
   ).length;
   const cancelledBookings = bookings.filter((b) => b.status === 'CANCELLED').length;
   const noShowCount = bookings.filter((b) => b.status === 'NO-SHOW').length;
   const totalSpent = bookings
-    .filter((b) => ['COMPLETED', 'CONFIRMED', 'CHECKED-IN'].includes(b.status))
+    .filter((b) => ['COMPLETED', 'CONFIRMED', 'CHECKED-IN', 'PLAYING'].includes(b.status))
     .reduce((sum, b) => sum + b.totalPrice, 0);
 
   return {
