@@ -1,13 +1,5 @@
 import axios from 'axios';
 import { useAuthStore } from '../stores/authStore';
-import {
-  confirmAction,
-  describeAction,
-  USER_CANCELLED_MESSAGE,
-} from './confirmRequest';
-
-/** Header nội bộ để đánh dấu request đã được xác nhận ở UI (không gửi lên server) */
-const SKIP_CONFIRM_HEADER = 'X-Skip-Confirm';
 
 /**
  * Instance Axios dùng chung toàn ứng dụng.
@@ -23,37 +15,11 @@ const api = axios.create({
 
 // Request Interceptor — Gắn JWT token vào mỗi request
 api.interceptors.request.use(
-  async (config) => {
+  (config) => {
     const token = useAuthStore.getState().token;
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
-
-    const headers = config.headers as unknown as Record<string, unknown> | undefined;
-    const alreadyConfirmed = headers?.[SKIP_CONFIRM_HEADER] === '1';
-    if (headers) delete headers[SKIP_CONFIRM_HEADER];
-
-    const request = alreadyConfirmed
-      ? null
-      : describeAction(config.method || 'get', config.url || '');
-    if (request) {
-      const accepted = await confirmAction(request);
-      if (!accepted) {
-        const cancelError = Object.assign(new Error(USER_CANCELLED_MESSAGE), {
-          isUserCancelled: true,
-          config,
-          response: {
-            status: 0,
-            statusText: 'USER_CANCELLED',
-            data: { message: USER_CANCELLED_MESSAGE },
-            headers: {},
-            config,
-          },
-        });
-        return Promise.reject(cancelError);
-      }
-    }
-
     return config;
   },
   (error) => Promise.reject(error)

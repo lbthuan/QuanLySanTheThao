@@ -1,11 +1,11 @@
-import { useState, useRef, useEffect } from 'react';
-import { NavLink, Link, useNavigate, useLocation } from 'react-router';
-import { useAuthStore } from '../stores/authStore';
-import { useBookingCartStore } from '../stores/bookingCartStore';
-import { useNotificationStore } from '../stores/notificationStore';
-import NotificationPanel from './NotificationPanel';
-import AppIcon from './AppIcon';
-import { ShoppingCart } from 'lucide-react';
+import { useState, useRef, useEffect } from "react";
+import { NavLink, Link, useNavigate, useLocation } from "react-router";
+import { useAuthStore } from "../stores/authStore";
+import { useBookingCartStore } from "../stores/bookingCartStore";
+import { useNotificationStore } from "../stores/notificationStore";
+import NotificationPanel from "./NotificationPanel";
+import AppIcon from "./AppIcon";
+import { ShoppingCart } from "lucide-react";
 
 export default function PlayerNavbar() {
   const { user, logout } = useAuthStore();
@@ -24,28 +24,38 @@ export default function PlayerNavbar() {
 
   // Chuyển đổi đường dẫn ảnh avatar tương đối (/uploads/...) thành URL backend đầy đủ (cổng 3000)
   function getAvatarUrl(url?: string | null): string {
-    if (!url) return '';
-    if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) {
+    if (!url) return "";
+    if (
+      url.startsWith("http://") ||
+      url.startsWith("https://") ||
+      url.startsWith("data:")
+    ) {
       return url;
     }
     const backendBase = (
-      import.meta.env.VITE_API_URL || 'http://localhost:3000/api'
-    ).replace(/\/api\/?$/, '');
-    return `${backendBase}${url.startsWith('/') ? '' : '/'}${url}`;
+      import.meta.env.VITE_API_URL || "http://localhost:3000/api"
+    ).replace(/\/api\/?$/, "");
+    return `${backendBase}${url.startsWith("/") ? "" : "/"}${url}`;
   }
 
   // Đóng dropdown khi click ra ngoài
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
-      if (userMenuRef.current && !userMenuRef.current.contains(event.target as Node)) {
+      if (
+        userMenuRef.current &&
+        !userMenuRef.current.contains(event.target as Node)
+      ) {
         setShowUserMenu(false);
       }
-      if (notifMenuRef.current && !notifMenuRef.current.contains(event.target as Node)) {
+      if (
+        notifMenuRef.current &&
+        !notifMenuRef.current.contains(event.target as Node)
+      ) {
         setShowNotificationMenu(false);
       }
     }
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
   // Đóng mobile menu khi chuyển trang & tải thông báo thực tế từ Backend
@@ -60,31 +70,40 @@ export default function PlayerNavbar() {
 
   function handleLogout() {
     logout();
-    navigate('/login');
+    navigate("/login");
   }
 
   // Lấy ký tự đại diện cho avatar (mặc định 'L' theo mẫu hoặc chữ cái đầu tên)
   const userInitial = user?.fullName
     ? user.fullName.trim().charAt(0).toUpperCase()
-    : 'L';
+    : "L";
 
   const navItems = [
     {
-      to: '/',
-      label: 'Trang chủ',
+      to: "/",
+      label: "Trang chủ",
       end: true,
       icon: (
-        <svg className="w-4 h-4 shrink-0" fill="currentColor" viewBox="0 0 20 20">
+        <svg
+          className="w-4 h-4 shrink-0"
+          fill="currentColor"
+          viewBox="0 0 20 20"
+        >
           <path d="M10.707 2.293a1 1 0 00-1.414 0l-7 7a1 1 0 001.414 1.414L4 10.414V17a1 1 0 001 1h2a1 1 0 001-1v-2a1 1 0 011-1h2a1 1 0 011 1v2a1 1 0 001 1h2a1 1 0 001-1v-6.586l.293.293a1 1 0 001.414-1.414l-7-7z" />
         </svg>
       ),
     },
     {
-      to: '/courts',
-      label: 'Sân bóng',
+      to: "/courts",
+      label: "Sân bóng",
       end: false,
       icon: (
-        <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg
+          className="w-4 h-4 shrink-0"
+          fill="none"
+          stroke="currentColor"
+          viewBox="0 0 24 24"
+        >
           <circle cx="12" cy="12" r="9" strokeWidth="1.8" />
           <path
             strokeWidth="1.5"
@@ -96,23 +115,41 @@ export default function PlayerNavbar() {
       ),
     },
     {
-      to: '/bookings',
-      label: 'Đặt sân',
+      to: "/bookings",
+      label: "Đặt sân",
       end: false,
       icon: (
-        <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg
+          className="w-4 h-4 shrink-0"
+          fill="none"
+          stroke="currentColor"
+          viewBox="0 0 24 24"
+        >
           <rect x="3" y="4" width="18" height="18" rx="2" strokeWidth="1.8" />
-          <path strokeWidth="1.8" strokeLinecap="round" d="M16 2v4M8 2v4M3 10h18" />
-          <path strokeWidth="1.5" strokeLinecap="round" d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01" />
+          <path
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            d="M16 2v4M8 2v4M3 10h18"
+          />
+          <path
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01"
+          />
         </svg>
       ),
     },
     {
-      to: '/matches',
-      label: 'Cáp kèo',
+      to: "/matches",
+      label: "Cáp kèo",
       end: false,
       icon: (
-        <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg
+          className="w-4 h-4 shrink-0"
+          fill="none"
+          stroke="currentColor"
+          viewBox="0 0 24 24"
+        >
           <path
             strokeWidth="1.8"
             strokeLinecap="round"
@@ -123,11 +160,16 @@ export default function PlayerNavbar() {
       ),
     },
     {
-      to: '/teams',
-      label: 'Đội bóng',
+      to: "/teams",
+      label: "Đội bóng",
       end: false,
       icon: (
-        <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg
+          className="w-4 h-4 shrink-0"
+          fill="none"
+          stroke="currentColor"
+          viewBox="0 0 24 24"
+        >
           <path
             strokeWidth="1.8"
             strokeLinecap="round"
@@ -138,31 +180,21 @@ export default function PlayerNavbar() {
       ),
     },
     {
-      to: '/rankings',
-      label: 'Xếp hạng',
+      to: "/rankings",
+      label: "Xếp hạng",
       end: false,
       icon: (
-        <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg
+          className="w-4 h-4 shrink-0"
+          fill="none"
+          stroke="currentColor"
+          viewBox="0 0 24 24"
+        >
           <path
             strokeWidth="1.8"
             strokeLinecap="round"
             strokeLinejoin="round"
             d="M8 21h8m-4-4v4m-5-9a5 5 0 0 0 10 0V5H7v7zm10-5h2a2 2 0 0 1 0 4h-2M7 7H5a2 2 0 0 0 0 4h2"
-          />
-        </svg>
-      ),
-    },
-    {
-      to: '/news',
-      label: 'Tin tức',
-      end: false,
-      icon: (
-        <svg className="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M19 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1m2 13a2 2 0 0 1-2-2V7m2 13a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-2m-4-3H9M7 16h6M7 8h6v4H7V8z"
           />
         </svg>
       ),
@@ -197,8 +229,8 @@ export default function PlayerNavbar() {
                   className={({ isActive }) =>
                     `flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-sm transition-all duration-150 ${
                       isActive
-                        ? 'bg-[#eef4ff] text-[#1d63ed] font-semibold shadow-xs'
-                        : 'text-gray-700 hover:text-[#1d63ed] hover:bg-gray-50 font-medium'
+                        ? "bg-[#eef4ff] text-[#1d63ed] font-semibold shadow-xs"
+                        : "text-gray-700 hover:text-[#1d63ed] hover:bg-gray-50 font-medium"
                     }`
                   }
                 >
@@ -219,7 +251,9 @@ export default function PlayerNavbar() {
               className="relative flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 text-xs font-bold transition cursor-pointer"
               title="Giỏ đặt sân đa khung giờ (Tự động tính giá)"
             >
-              <span><AppIcon icon={ShoppingCart} /></span>
+              <span>
+                <AppIcon icon={ShoppingCart} />
+              </span>
               <span className="hidden sm:inline">Giỏ đặt sân</span>
               <span className="px-1.5 py-0.2 bg-blue-600 text-white rounded-full text-[10px] font-black">
                 {cartItems.length}
@@ -241,7 +275,12 @@ export default function PlayerNavbar() {
                 title="Thông báo"
                 aria-label="Thông báo"
               >
-                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <svg
+                  className="w-5 h-5"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
                   <path
                     strokeWidth="1.8"
                     strokeLinecap="round"
@@ -251,14 +290,14 @@ export default function PlayerNavbar() {
                 </svg>
                 {user && unreadCount > 0 && (
                   <span className="absolute top-1 right-1 min-w-[16px] h-4 px-1 bg-red-500 text-white text-[10px] font-bold rounded-full flex items-center justify-center border-2 border-white shadow-xs">
-                    {unreadCount > 99 ? '99+' : unreadCount}
+                    {unreadCount > 99 ? "99+" : unreadCount}
                   </span>
                 )}
               </button>
 
               {/* Dropdown Menu Thông báo */}
-              {showNotificationMenu && (
-                user ? (
+              {showNotificationMenu &&
+                (user ? (
                   <NotificationPanel
                     variant="light"
                     onClose={() => setShowNotificationMenu(false)}
@@ -270,7 +309,8 @@ export default function PlayerNavbar() {
                       Đăng nhập để nhận thông báo
                     </p>
                     <p className="text-[11px] text-gray-500 mt-1">
-                      Theo dõi trạng thái đặt sân, thanh toán và lời mời cáp kèo ngay lập tức.
+                      Theo dõi trạng thái đặt sân, thanh toán và lời mời cáp kèo
+                      ngay lập tức.
                     </p>
                     <Link
                       to="/login"
@@ -280,8 +320,7 @@ export default function PlayerNavbar() {
                       Đăng nhập ngay
                     </Link>
                   </div>
-                )
-              )}
+                ))}
             </div>
 
             {/* Khu vực Tài khoản / Avatar */}
@@ -313,7 +352,7 @@ export default function PlayerNavbar() {
                   {user.avatarUrl && !avatarError ? (
                     <img
                       src={getAvatarUrl(user.avatarUrl)}
-                      alt={user.fullName || 'User'}
+                      alt={user.fullName || "User"}
                       onError={() => setAvatarError(true)}
                       className="w-9 h-9 rounded-full object-cover border border-gray-200 shadow-2xs"
                     />
@@ -324,13 +363,18 @@ export default function PlayerNavbar() {
                   )}
                   <svg
                     className={`w-3.5 h-3.5 text-gray-500 transition-transform duration-200 ${
-                      showUserMenu ? 'rotate-180' : ''
+                      showUserMenu ? "rotate-180" : ""
                     }`}
                     fill="none"
                     stroke="currentColor"
                     viewBox="0 0 24 24"
                   >
-                    <path strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+                    <path
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M19 9l-7 7-7-7"
+                    />
                   </svg>
                 </button>
 
@@ -341,7 +385,7 @@ export default function PlayerNavbar() {
                       {user.avatarUrl && !avatarError ? (
                         <img
                           src={getAvatarUrl(user.avatarUrl)}
-                          alt={user.fullName || 'User'}
+                          alt={user.fullName || "User"}
                           onError={() => setAvatarError(true)}
                           className="w-10 h-10 rounded-full object-cover border border-gray-200 shrink-0 shadow-2xs"
                         />
@@ -352,84 +396,135 @@ export default function PlayerNavbar() {
                       )}
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-bold text-gray-900 truncate">
-                          {user.fullName || 'Người chơi SportLink'}
+                          {user.fullName || "Người chơi SportLink"}
                         </p>
                         <p className="text-xs text-gray-500 truncate mt-0.5">
-                          {user.email || 'player@sportlink.vn'}
+                          {user.email || "player@sportlink.vn"}
                         </p>
                         <span className="inline-block mt-1 px-2 py-0.5 text-[10px] font-semibold rounded-full bg-blue-100 text-blue-700">
-                          {user.role?.toUpperCase() || 'PLAYER'}
+                          {user.role?.toUpperCase() || "PLAYER"}
                         </span>
                       </div>
                     </div>
 
-                  <div className="py-1">
-                    <Link
-                      to="/profile"
-                      className="flex items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-blue-50 hover:text-blue-600 transition-colors font-medium"
-                    >
-                      <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-                      </svg>
-                      Hồ sơ cá nhân
-                    </Link>
-
-                    <Link
-                      to="/bookings"
-                      className="flex items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-blue-50 hover:text-blue-600 transition-colors"
-                    >
-                      <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <rect x="3" y="4" width="18" height="18" rx="2" strokeWidth="1.8" />
-                        <path strokeWidth="1.8" strokeLinecap="round" d="M16 2v4M8 2v4M3 10h18" />
-                      </svg>
-                      Lịch đặt của tôi
-                    </Link>
-
-                    <Link
-                      to="/matches"
-                      className="flex items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-blue-50 hover:text-blue-600 transition-colors"
-                    >
-                      <svg className="w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path
-                          strokeWidth="1.8"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          d="M17 20h5v-2a3 3 0 0 0-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 0 1 5.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 0 1 9.288 0M15 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm6 3a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM7 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0z"
-                        />
-                      </svg>
-                      Kèo thể thao đã tham gia
-                    </Link>
-
-                    {/* Lối tắt quản trị nếu tài khoản có quyền Owner */}
-                    {(user?.role || '').toLowerCase() === 'owner' && (
+                    <div className="py-1">
                       <Link
-                        to="/owner/bookings"
-                        className="flex items-center gap-2 px-4 py-2 text-sm text-purple-700 hover:bg-purple-50 transition-colors font-medium"
+                        to="/profile"
+                        className="flex items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-blue-50 hover:text-blue-600 transition-colors font-medium"
                       >
-                        <svg className="w-4 h-4 text-purple-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                          <path strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-                          <circle cx="12" cy="12" r="3" strokeWidth="2" />
+                        <svg
+                          className="w-4 h-4 text-gray-400"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                        >
+                          <path
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
+                          />
                         </svg>
-                        Trang Quản lý Chủ sân
+                        Hồ sơ cá nhân
                       </Link>
-                    )}
-                  </div>
 
-                  <div className="border-t border-gray-100 pt-1">
-                    <button
-                      onClick={handleLogout}
-                      className="w-full flex items-center gap-2 px-4 py-2 text-sm text-red-600 hover:bg-red-50 transition-colors text-left font-medium"
-                    >
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-                      </svg>
-                      Đăng xuất
-                    </button>
+                      <Link
+                        to="/bookings"
+                        className="flex items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-blue-50 hover:text-blue-600 transition-colors"
+                      >
+                        <svg
+                          className="w-4 h-4 text-gray-400"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                        >
+                          <rect
+                            x="3"
+                            y="4"
+                            width="18"
+                            height="18"
+                            rx="2"
+                            strokeWidth="1.8"
+                          />
+                          <path
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            d="M16 2v4M8 2v4M3 10h18"
+                          />
+                        </svg>
+                        Lịch đặt của tôi
+                      </Link>
+
+                      <Link
+                        to="/matches"
+                        className="flex items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-blue-50 hover:text-blue-600 transition-colors"
+                      >
+                        <svg
+                          className="w-4 h-4 text-gray-400"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                        >
+                          <path
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M17 20h5v-2a3 3 0 0 0-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 0 1 5.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 0 1 9.288 0M15 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0zm6 3a2 2 0 1 1-4 0 2 2 0 0 1 4 0zM7 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0z"
+                          />
+                        </svg>
+                        Kèo thể thao đã tham gia
+                      </Link>
+
+                      {/* Lối tắt quản trị nếu tài khoản có quyền Owner */}
+                      {(user?.role || "").toLowerCase() === "owner" && (
+                        <Link
+                          to="/owner/bookings"
+                          className="flex items-center gap-2 px-4 py-2 text-sm text-purple-700 hover:bg-purple-50 transition-colors font-medium"
+                        >
+                          <svg
+                            className="w-4 h-4 text-purple-500"
+                            fill="none"
+                            stroke="currentColor"
+                            viewBox="0 0 24 24"
+                          >
+                            <path
+                              strokeWidth="2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                              d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+                            />
+                            <circle cx="12" cy="12" r="3" strokeWidth="2" />
+                          </svg>
+                          Trang Quản lý Chủ sân
+                        </Link>
+                      )}
+                    </div>
+
+                    <div className="border-t border-gray-100 pt-1">
+                      <button
+                        onClick={handleLogout}
+                        className="w-full flex items-center gap-2 px-4 py-2 text-sm text-red-600 hover:bg-red-50 transition-colors text-left font-medium"
+                      >
+                        <svg
+                          className="w-4 h-4"
+                          fill="none"
+                          stroke="currentColor"
+                          viewBox="0 0 24 24"
+                        >
+                          <path
+                            strokeWidth="1.8"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
+                          />
+                        </svg>
+                        Đăng xuất
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
-          )}
+                )}
+              </div>
+            )}
 
             {/* Nút Hamburger menu trên thiết bị di động */}
             <div className="md:hidden">
@@ -439,12 +534,32 @@ export default function PlayerNavbar() {
                 aria-label="Toggle menu"
               >
                 {mobileMenuOpen ? (
-                  <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                  <svg
+                    className="w-6 h-6"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M6 18L18 6M6 6l12 12"
+                    />
                   </svg>
                 ) : (
-                  <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+                  <svg
+                    className="w-6 h-6"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M4 6h16M4 12h16M4 18h16"
+                    />
                   </svg>
                 )}
               </button>
@@ -463,8 +578,8 @@ export default function PlayerNavbar() {
                 className={({ isActive }) =>
                   `flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium ${
                     isActive
-                      ? 'bg-[#eef4ff] text-[#1d63ed] font-semibold'
-                      : 'text-gray-700 hover:bg-gray-50'
+                      ? "bg-[#eef4ff] text-[#1d63ed] font-semibold"
+                      : "text-gray-700 hover:bg-gray-50"
                   }`
                 }
               >

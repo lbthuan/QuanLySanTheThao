@@ -23,7 +23,8 @@
 "test:notifications": "node --env-file=.env src/scripts/test_notifications.js",
     "test:s4luan": "node --env-file=.env src/scripts/test_sprint4_luan.js",
     "test:tc05": "node --env-file=.env src/scripts/test_sprint4_luan.js",
-    "test:s4huu": "node --env-file=.env src/scripts/test_sprint4_huu.js"
+    "test:s4huu": "node --env-file=.env src/scripts/test_sprint4_huu.js",
+    "test:bookingflow": "node --env-file=.env src/scripts/test_booking_flow.js"
   },
   "dependencies": {
     "bcrypt": "^5.1.1",

@@ -1781,12 +1781,15 @@ export async function confirmOrDisputeTeamScore(resultId, data = {}, actorUser) 
 // S4-10 (TC05): BẢNG XẾP HẠNG ĐỘI BÓNG & MÔ PHỎNG CÔNG THỨC ĐIỂM
 // ============================================================================
 
-export async function getTeamLeaderboard(filters = {}) {
-  const teams = await listTeams({
-    sportId: filters.sportId,
-    level: filters.level,
-    search: filters.search,
-  });
+export async function getTeamLeaderboard(filters = {}, currentUser = null) {
+  const teams = await listTeams(
+    {
+      sportId: filters.sportId,
+      level: filters.level,
+      search: filters.search,
+    },
+    currentUser
+  );
 
   const pool = await getPool();
   const teamIds = teams.map((t) => t.teamId);
