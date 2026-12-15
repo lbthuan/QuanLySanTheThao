@@ -3,43 +3,65 @@ import jwt from 'jsonwebtoken';
 import { getPool } from '../../core/config/db.js';
 import { getJwtSecret } from '../../core/utils/crypto.js';
 import { AppError } from '../../core/errors/AppError.js';
+import {
+  assertRealVietnamPhone,
+  normalizeVietnamPhone,
+} from '../../core/utils/phoneValidator.js';
+import {
+  sendRegistrationOtpEmail,
+  sendForgotPasswordOtpEmail,
+  sendChangePasswordOtpEmail,
+  sendPasswordChangedNoticeEmailSafe,
+} from '../../core/services/mail.service.js';
+import {
+  OTP_PURPOSES,
+  ensureAuthOtpSchema,
+  issueEmailOtp,
+  rollbackIssuedOtp,
+  verifyEmailOtp,
+  markOtpConsumed,
+  consumeOtpVerifyToken,
+} from './otp.service.js';
 
 const SALT_ROUNDS = 12;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 let profileColumnsEnsured = false;
 
 /**
- * Tự động đảm bảo các cột mở rộng Sprint 3 cho bảng users (S3-01, S3-02)
+ * Tự động đảm bảo các cột mở rộng Sprint 3 & bảng OTP cho bảng users
  */
 async function ensureUserProfileColumns(pool) {
-  if (profileColumnsEnsured) return;
-  try {
-    await pool.request().query(`
-      IF COL_LENGTH('dbo.users', 'gender') IS NULL
-        ALTER TABLE [dbo].[users] ADD [gender] NVARCHAR(20) NULL;
-      IF COL_LENGTH('dbo.users', 'dob') IS NULL
-        ALTER TABLE [dbo].[users] ADD [dob] DATE NULL;
-      IF COL_LENGTH('dbo.users', 'date_of_birth') IS NULL
-        ALTER TABLE [dbo].[users] ADD [date_of_birth] DATE NULL;
-      IF COL_LENGTH('dbo.users', 'address') IS NULL
-        ALTER TABLE [dbo].[users] ADD [address] NVARCHAR(255) NULL;
-      IF COL_LENGTH('dbo.users', 'bio') IS NULL
-        ALTER TABLE [dbo].[users] ADD [bio] NVARCHAR(500) NULL;
-      IF COL_LENGTH('dbo.users', 'favorite_sports') IS NULL
-        ALTER TABLE [dbo].[users] ADD [favorite_sports] NVARCHAR(255) NULL;
-      IF COL_LENGTH('dbo.users', 'reset_otp') IS NULL
-        ALTER TABLE [dbo].[users] ADD [reset_otp] VARCHAR(10) NULL;
-      IF COL_LENGTH('dbo.users', 'reset_otp_expires') IS NULL
-        ALTER TABLE [dbo].[users] ADD [reset_otp_expires] DATETIME NULL;
-    `);
-    profileColumnsEnsured = true;
-  } catch {
-    // ignore if concurrent DDL
+  if (!profileColumnsEnsured) {
+    try {
+      await pool.request().query(`
+        IF COL_LENGTH('dbo.users', 'gender') IS NULL
+          ALTER TABLE [dbo].[users] ADD [gender] NVARCHAR(20) NULL;
+        IF COL_LENGTH('dbo.users', 'dob') IS NULL
+          ALTER TABLE [dbo].[users] ADD [dob] DATE NULL;
+        IF COL_LENGTH('dbo.users', 'date_of_birth') IS NULL
+          ALTER TABLE [dbo].[users] ADD [date_of_birth] DATE NULL;
+        IF COL_LENGTH('dbo.users', 'address') IS NULL
+          ALTER TABLE [dbo].[users] ADD [address] NVARCHAR(255) NULL;
+        IF COL_LENGTH('dbo.users', 'bio') IS NULL
+          ALTER TABLE [dbo].[users] ADD [bio] NVARCHAR(500) NULL;
+        IF COL_LENGTH('dbo.users', 'favorite_sports') IS NULL
+          ALTER TABLE [dbo].[users] ADD [favorite_sports] NVARCHAR(255) NULL;
+        IF COL_LENGTH('dbo.users', 'reset_otp') IS NULL
+          ALTER TABLE [dbo].[users] ADD [reset_otp] VARCHAR(10) NULL;
+        IF COL_LENGTH('dbo.users', 'reset_otp_expires') IS NULL
+          ALTER TABLE [dbo].[users] ADD [reset_otp_expires] DATETIME NULL;
+      `);
+      profileColumnsEnsured = true;
+    } catch {
+      // ignore if concurrent DDL
+    }
   }
+  await ensureAuthOtpSchema(pool);
 }
 
 /**
- * Ghi thông báo an toàn cho người dùng
+ * Ghi thông báo in-app an toàn cho người dùng (không dùng để gửi OTP nhạy cảm).
  */
 async function createAuthNotificationSafe(pool, userId, title, content) {
   if (!userId) return;
@@ -62,43 +84,18 @@ async function createAuthNotificationSafe(pool, userId, title, content) {
 }
 
 /**
- * [4.1 - S3-01] Đăng ký tài khoản người chơi mới (bảng users & đồng bộ bảng customers).
- * Tự động ký JWT Token để người chơi có thể đăng nhập ngay sau khi đăng ký.
- * @param {{ fullName: string, email: string, password: string, phone?: string }} data
+ * Kiểm tra xem Email hoặc Số điện thoại đã chuẩn hóa có đang thuộc về user nào trong hệ thống không.
  */
-export async function register(data) {
-  const { fullName, email, password, phone = '' } = data;
-
-  if (!fullName || !fullName.trim()) {
-    throw new AppError('Họ và tên không được để trống.', 400);
-  }
-  if (!email || !email.trim()) {
-    throw new AppError('Địa chỉ email không được để trống.', 400);
-  }
-  const cleanEmail = email.trim().toLowerCase();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-    throw new AppError('Định dạng địa chỉ email không hợp lệ.', 400);
-  }
-  if (!password || password.length < 6) {
-    throw new AppError('Mật khẩu phải có tối thiểu 6 ký tự.', 400);
-  }
-
-  const cleanPhone = phone ? phone.trim().replace(/\s+/g, '') : '';
-  if (cleanPhone && !/^(0|\+84)[0-9]{8,10}$/.test(cleanPhone)) {
-    throw new AppError('Số điện thoại không hợp lệ (vui lòng nhập 10 chữ số, ví dụ: 0912345678).', 400);
-  }
-
-  const pool = await getPool();
-  await ensureUserProfileColumns(pool);
-
-  // Kiểm tra email hoặc phone đã tồn tại chưa
+async function assertUniqueEmailAndPhone(pool, cleanEmail, normalizedPhone) {
   const existingUser = await pool
     .request()
     .input('email', cleanEmail)
-    .input('phone', cleanPhone)
-    .query(
-      "SELECT user_id, email, phone FROM users WHERE LOWER(email) = @email OR (phone = @phone AND @phone <> '')"
-    );
+    .input('phone', normalizedPhone)
+    .query(`
+      SELECT user_id, email, phone
+      FROM users
+      WHERE LOWER(email) = @email OR (phone IS NOT NULL AND phone = @phone)
+    `);
 
   if (existingUser.recordset.length > 0) {
     const conflict = existingUser.recordset[0];
@@ -107,21 +104,135 @@ export async function register(data) {
     }
     throw new AppError('Số điện thoại này đã được đăng ký tài khoản.', 409);
   }
+}
 
-  const hashedPassword = await bcrypt.hash(password, SALT_ROUNDS);
-  const finalPhone = cleanPhone || `09${Math.floor(10000000 + Math.random() * 90000000)}`;
+/**
+ * Bước 1 Đăng ký: Kiểm tra thông tin & ràng buộc SĐT di động Việt Nam thật, sau đó gửi mã OTP 6 chữ số về Email.
+ * @param {{ fullName: string, email: string, password: string, phone: string }} data
+ * @param {{ ipAddress?: string | null }} context
+ */
+export async function requestRegisterOtp(data = {}, context = {}) {
+  const { fullName, email, password, phone } = data;
 
+  if (!fullName || !String(fullName).trim()) {
+    throw new AppError('Họ và tên không được để trống.', 400);
+  }
+  if (!email || !String(email).trim()) {
+    throw new AppError('Địa chỉ email không được để trống.', 400);
+  }
+
+  const cleanEmail = String(email).trim().toLowerCase();
+  if (!EMAIL_REGEX.test(cleanEmail)) {
+    throw new AppError('Định dạng địa chỉ email không hợp lệ.', 400);
+  }
+
+  // Ràng buộc bắt buộc số điện thoại di động Việt Nam thật (Phương án A)
+  const { phone: normalizedPhone, carrier } = assertRealVietnamPhone(phone, { required: true });
+
+  if (!password || String(password).length < 6) {
+    throw new AppError('Mật khẩu phải có tối thiểu 6 ký tự.', 400);
+  }
+
+  const pool = await getPool();
+  await ensureUserProfileColumns(pool);
+  await assertUniqueEmailAndPhone(pool, cleanEmail, normalizedPhone);
+
+  const cleanFullName = String(fullName).trim();
+  const passwordHash = await bcrypt.hash(String(password), SALT_ROUNDS);
+
+  const issued = await issueEmailOtp({
+    email: cleanEmail,
+    purpose: OTP_PURPOSES.REGISTER,
+    payload: {
+      fullName: cleanFullName,
+      phone: normalizedPhone,
+      passwordHash,
+    },
+    ipAddress: context.ipAddress || null,
+  });
+
+  try {
+    await sendRegistrationOtpEmail({
+      to: cleanEmail,
+      fullName: cleanFullName,
+      otp: issued.otp,
+      expiresMinutes: issued.expiresInMinutes,
+    });
+  } catch (mailErr) {
+    await rollbackIssuedOtp(issued.otpId);
+    throw mailErr;
+  }
+
+  return {
+    email: cleanEmail,
+    maskedEmail: issued.maskedEmail,
+    phone: normalizedPhone,
+    carrier,
+    expiresInMinutes: issued.expiresInMinutes,
+    resendAfterSeconds: issued.resendAfterSeconds,
+    message: `Đã gửi mã xác thực OTP 6 chữ số tới email ${issued.maskedEmail}. Vui lòng kiểm tra hộp thư đến (hoặc mục Spam).`,
+  };
+}
+
+/**
+ * Bước 2 Đăng ký: Xác thực mã OTP từ Email, khởi tạo tài khoản PLAYER (email_verified = 1) và đồng bộ CRM.
+ * @param {{ email: string, otp: string }} data
+ */
+export async function verifyRegisterOtp(data = {}) {
+  const cleanEmail = String(data.email || '').trim().toLowerCase();
+  const cleanOtp = String(data.otp || '').trim();
+
+  if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
+    throw new AppError('Địa chỉ email xác thực không hợp lệ.', 400);
+  }
+  if (!cleanOtp) {
+    throw new AppError('Vui lòng nhập mã xác thực OTP gồm 6 chữ số.', 400);
+  }
+
+  const pool = await getPool();
+  await ensureUserProfileColumns(pool);
+
+  const verified = await verifyEmailOtp({
+    email: cleanEmail,
+    purpose: OTP_PURPOSES.REGISTER,
+    otp: cleanOtp,
+    consume: false,
+  });
+
+  const payload = verified.payload;
+  if (!payload || !payload.fullName || !payload.phone || !payload.passwordHash) {
+    throw new AppError(
+      'Dữ liệu phiên đăng ký không hợp lệ hoặc đã hết hạn. Vui lòng thực hiện đăng ký lại.',
+      400
+    );
+  }
+
+  // Kiểm tra lại ràng buộc SĐT thật và chống trùng lặp ngay trước khi INSERT
+  const { phone: normalizedPhone } = assertRealVietnamPhone(payload.phone, { required: true });
+  await assertUniqueEmailAndPhone(pool, cleanEmail, normalizedPhone);
+
+  const consumed = await markOtpConsumed(verified.otpId);
+  if (!consumed) {
+    throw new AppError('Mã xác thực OTP này đã được sử dụng.', 400);
+  }
+
+  // Mọi yêu cầu đăng ký công khai luôn ép cứng role = 'PLAYER' (bỏ qua mọi trường role từ client)
   const result = await pool
     .request()
-    .input('fullName', fullName.trim())
-    .input('phone', finalPhone)
+    .input('fullName', payload.fullName)
+    .input('phone', normalizedPhone)
     .input('email', cleanEmail)
-    .input('password', hashedPassword)
+    .input('password', payload.passwordHash)
     .input('role', 'PLAYER')
     .query(`
-      INSERT INTO users (full_name, phone, email, password_hash, role, reputation_score, status, created_at)
-      OUTPUT INSERTED.user_id, INSERTED.full_name, INSERTED.phone, INSERTED.email, INSERTED.role, INSERTED.reputation_score, INSERTED.created_at
-      VALUES (@fullName, @phone, @email, @password, @role, 5.0, 'ACTIVE', GETDATE())
+      INSERT INTO users (
+        full_name, phone, email, password_hash, role,
+        reputation_score, status, email_verified, created_at
+      )
+      OUTPUT
+        INSERTED.user_id, INSERTED.full_name, INSERTED.phone, INSERTED.email,
+        INSERTED.role, INSERTED.reputation_score, INSERTED.email_verified, INSERTED.created_at
+      VALUES (@fullName, @phone, @email, @password, @role, 5.0, 'ACTIVE', 1, GETDATE())
     `);
 
   const created = result.recordset[0];
@@ -152,7 +263,7 @@ export async function register(data) {
     pool,
     created.user_id,
     'Chào mừng bạn đến với SportLink!',
-    `Tài khoản người chơi "${created.full_name}" đã được kích hoạt thành công với 5.0★ điểm uy tín.`
+    `Tài khoản người chơi "${created.full_name}" đã được xác thực email và kích hoạt thành công với 5.0★ điểm uy tín.`
   );
 
   const normalizedRole = (created.role || 'PLAYER').toLowerCase();
@@ -173,6 +284,7 @@ export async function register(data) {
     phone: created.phone,
     email: created.email,
     role: normalizedRole,
+    emailVerified: Boolean(created.email_verified),
     reputationScore: Number(created.reputation_score ?? 5.0),
     avatarUrl: null,
     createdAt: created.created_at,
@@ -186,33 +298,61 @@ export async function register(data) {
 }
 
 /**
- * Đăng nhập, kiểm tra thông tin tài khoản và mật khẩu theo schema bảng users.
- * Hỗ trợ đăng nhập bằng Email hoặc Số điện thoại.
+ * Endpoint `POST /api/auth/register`: bắt buộc phải đi qua xác thực OTP Email.
+ * Nếu có truyền kèm `otp` thì hoàn tất bước xác thực; nếu chưa có `otp` thì từ chối 400.
+ */
+export async function register(data = {}) {
+  if (!data || !data.otp) {
+    throw new AppError(
+      'Vui lòng yêu cầu gửi mã OTP về email và nhập mã OTP 6 chữ số để hoàn tất đăng ký tài khoản.',
+      400
+    );
+  }
+  return verifyRegisterOtp(data);
+}
+
+/**
+ * Tra cứu người dùng theo Email hoặc Số điện thoại (tự chuẩn hóa +84 -> 0).
+ */
+async function findUserByIdentifier(pool, rawIdentifier) {
+  const cleanInput = String(rawIdentifier || '').trim();
+  const normalizedPhone = normalizeVietnamPhone(cleanInput);
+  const phoneLookup = /^0\d{9}$/.test(normalizedPhone) ? normalizedPhone : '';
+
+  const result = await pool
+    .request()
+    .input('identifier', cleanInput)
+    .input('phoneLookup', phoneLookup)
+    .query(`
+      SELECT
+        user_id, full_name, phone, email, password_hash, role,
+        avatar_url, reputation_score, status, email_verified, created_at
+      FROM users
+      WHERE LOWER(email) = LOWER(@identifier)
+         OR (phone IS NOT NULL AND (phone = @identifier OR (@phoneLookup <> '' AND phone = @phoneLookup)))
+    `);
+
+  return result.recordset[0] || null;
+}
+
+/**
+ * Đăng nhập bằng Email hoặc Số điện thoại.
  * @param {{ email: string, password: string }} data
  */
 export async function login(data) {
   const { email, password } = data;
 
-  if (!email || !email.trim()) {
+  if (!email || !String(email).trim()) {
     throw new AppError('Vui lòng nhập email hoặc số điện thoại.', 400);
   }
   if (!password) {
     throw new AppError('Vui lòng nhập mật khẩu.', 400);
   }
 
-  const cleanInput = email.trim();
   const pool = await getPool();
+  await ensureUserProfileColumns(pool);
 
-  const result = await pool
-    .request()
-    .input('identifier', cleanInput)
-    .query(`
-      SELECT user_id, full_name, phone, email, password_hash, role, avatar_url, reputation_score, status, created_at
-      FROM users
-      WHERE LOWER(email) = LOWER(@identifier) OR phone = @identifier
-    `);
-
-  const user = result.recordset[0];
+  const user = await findUserByIdentifier(pool, email);
   if (!user) {
     throw new AppError('Sai mật khẩu hoặc không có tài khoản.', 401);
   }
@@ -248,9 +388,11 @@ export async function login(data) {
     user: {
       id: user.user_id,
       fullName: user.full_name,
-      phone: user.phone,
+      phone: user.phone || '',
       email: user.email,
       role: normalizedRole,
+      emailVerified: Boolean(user.email_verified ?? true),
+      needsPhoneUpdate: !user.phone,
       reputationScore: Number(user.reputation_score ?? 5.0),
       avatarUrl: user.avatar_url || null,
       createdAt: user.created_at,
@@ -260,7 +402,7 @@ export async function login(data) {
 
 /**
  * Đăng nhập và xác thực qua Google OAuth 2.0 (Google Identity Services).
- * Tự động tạo tài khoản PLAYER nếu người dùng đăng nhập lần đầu.
+ * Không tự sinh số điện thoại giả — để phone = NULL để người chơi cập nhật SĐT thật trong hồ sơ.
  * @param {string} credential - ID Token JWT do Google cấp
  */
 export async function googleLogin(credential) {
@@ -292,31 +434,30 @@ export async function googleLogin(credential) {
   const googlePicture = payload.picture || null;
 
   const pool = await getPool();
+  await ensureUserProfileColumns(pool);
 
   const result = await pool
     .request()
     .input('email', googleEmail)
     .query(
-      'SELECT user_id, full_name, phone, email, role, avatar_url, status, created_at FROM users WHERE LOWER(email) = @email'
+      'SELECT user_id, full_name, phone, email, role, avatar_url, reputation_score, status, created_at FROM users WHERE LOWER(email) = @email'
     );
 
   let user = result.recordset[0];
 
   if (!user) {
-    const randomPhone = `09${Math.floor(10000000 + Math.random() * 90000000)}`;
     const placeholderPassword = `GOOGLE_AUTH_${googleSub}`;
 
     const insertResult = await pool
       .request()
       .input('fullName', googleName)
-      .input('phone', randomPhone)
       .input('email', googleEmail)
       .input('password', placeholderPassword)
       .input('avatarUrl', googlePicture)
       .query(`
-        INSERT INTO users (full_name, phone, email, password_hash, role, avatar_url, reputation_score, created_at)
-        OUTPUT INSERTED.user_id, INSERTED.full_name, INSERTED.phone, INSERTED.email, INSERTED.role, INSERTED.avatar_url, INSERTED.status, INSERTED.created_at
-        VALUES (@fullName, @phone, @email, @password, 'PLAYER', @avatarUrl, 5.0, GETDATE())
+        INSERT INTO users (full_name, phone, email, password_hash, role, avatar_url, reputation_score, email_verified, created_at)
+        OUTPUT INSERTED.user_id, INSERTED.full_name, INSERTED.phone, INSERTED.email, INSERTED.role, INSERTED.avatar_url, INSERTED.reputation_score, INSERTED.status, INSERTED.created_at
+        VALUES (@fullName, NULL, @email, @password, 'PLAYER', @avatarUrl, 5.0, 1, GETDATE())
       `);
     user = insertResult.recordset[0];
   } else if (!user.avatar_url && googlePicture) {
@@ -325,7 +466,7 @@ export async function googleLogin(credential) {
         .request()
         .input('userId', user.user_id)
         .input('avatarUrl', googlePicture)
-        .query('UPDATE users SET avatar_url = @avatarUrl WHERE user_id = @userId');
+        .query('UPDATE users SET avatar_url = @avatarUrl, email_verified = 1 WHERE user_id = @userId');
       user.avatar_url = googlePicture;
     } catch {
       // ignore
@@ -358,9 +499,12 @@ export async function googleLogin(credential) {
     user: {
       id: user.user_id,
       fullName: user.full_name,
-      phone: user.phone,
+      phone: user.phone || '',
       email: user.email,
       role: normalizedRole,
+      emailVerified: true,
+      needsPhoneUpdate: !user.phone,
+      reputationScore: Number(user.reputation_score ?? 5.0),
       avatarUrl: user.avatar_url || googlePicture || null,
       createdAt: user.created_at,
     },
@@ -368,11 +512,11 @@ export async function googleLogin(credential) {
 }
 
 /**
- * [4.1 - S3-01] Yêu cầu khôi phục mật khẩu (Quên mật khẩu):
- * Sinh mã OTP 6 chữ số có hiệu lực 10 phút cho tài khoản theo Email hoặc Số điện thoại.
+ * [4.1 - S3-01] Bước 1 Quên mật khẩu:
+ * Tìm tài khoản theo Email hoặc SĐT, sinh mã OTP bảo mật (HMAC-SHA256) và gửi về Email qua Gmail SMTP.
  */
-export async function forgotPassword(data = {}) {
-  const identifier = (data.identifier || data.email || data.phone || '').trim();
+export async function forgotPassword(data = {}, context = {}) {
+  const identifier = String(data.identifier || data.email || data.phone || '').trim();
   if (!identifier) {
     throw new AppError('Vui lòng nhập Email hoặc Số điện thoại đã đăng ký.', 400);
   }
@@ -380,16 +524,7 @@ export async function forgotPassword(data = {}) {
   const pool = await getPool();
   await ensureUserProfileColumns(pool);
 
-  const userRes = await pool
-    .request()
-    .input('identifier', identifier)
-    .query(`
-      SELECT user_id, full_name, email, phone, status
-      FROM users
-      WHERE LOWER(email) = LOWER(@identifier) OR phone = @identifier
-    `);
-
-  const user = userRes.recordset[0];
+  const user = await findUserByIdentifier(pool, identifier);
   if (!user) {
     throw new AppError('Không tìm thấy tài khoản nào khớp với Email hoặc Số điện thoại này.', 404);
   }
@@ -399,45 +534,45 @@ export async function forgotPassword(data = {}) {
     throw new AppError('Tài khoản này đang bị khóa hoặc ngừng hoạt động.', 403);
   }
 
-  const otp = String(Math.floor(100000 + Math.random() * 900000));
+  if (!user.email) {
+    throw new AppError('Tài khoản này chưa có địa chỉ email để nhận mã khôi phục.', 400);
+  }
 
-  await pool
-    .request()
-    .input('userId', user.user_id)
-    .input('otp', otp)
-    .query(`
-      UPDATE users
-      SET reset_otp = @otp,
-          reset_otp_expires = DATEADD(MINUTE, 10, GETDATE())
-      WHERE user_id = @userId
-    `);
+  const issued = await issueEmailOtp({
+    email: user.email,
+    userId: user.user_id,
+    purpose: OTP_PURPOSES.FORGOT_PASSWORD,
+    ipAddress: context.ipAddress || null,
+  });
 
-  await createAuthNotificationSafe(
-    pool,
-    user.user_id,
-    'Mã OTP khôi phục mật khẩu SportLink',
-    `Mã xác thực OTP khôi phục mật khẩu của bạn là: ${otp} (hiệu lực trong 10 phút).`
-  );
-
-  const maskedEmail = user.email
-    ? user.email.replace(/(.{2})(.*)(@.*)/, '$1***$3')
-    : '';
+  try {
+    await sendForgotPasswordOtpEmail({
+      to: user.email,
+      fullName: user.full_name,
+      otp: issued.otp,
+      expiresMinutes: issued.expiresInMinutes,
+    });
+  } catch (mailErr) {
+    await rollbackIssuedOtp(issued.otpId);
+    throw mailErr;
+  }
 
   return {
     identifier,
-    maskedEmail,
+    maskedEmail: issued.maskedEmail,
     fullName: user.full_name,
-    expiresInMinutes: 10,
-    sandboxOtp: otp, // Hiển thị trên Sandbox UI để thuận tiện kiểm thử & demo
-    message: `Đã gửi mã xác thực OTP 6 chữ số tới tài khoản ${maskedEmail || identifier}.`,
+    expiresInMinutes: issued.expiresInMinutes,
+    resendAfterSeconds: issued.resendAfterSeconds,
+    message: `Đã gửi mã xác thực OTP 6 chữ số tới email ${issued.maskedEmail}.`,
   };
 }
 
 /**
- * [4.1 - S3-01] Kiểm tra mã OTP khôi phục mật khẩu trước khi đặt mật khẩu mới.
+ * [4.1 - S3-01] Bước 2 Quên mật khẩu:
+ * Kiểm tra mã OTP và cấp `resetToken` dùng 1 lần (hiệu lực 10 phút) để chuyển sang bước đặt mật khẩu mới.
  */
 export async function verifyResetOtp(data = {}) {
-  const identifier = (data.identifier || data.email || '').trim();
+  const identifier = String(data.identifier || data.email || '').trim();
   const otp = String(data.otp || '').trim();
 
   if (!identifier || !otp) {
@@ -447,77 +582,94 @@ export async function verifyResetOtp(data = {}) {
   const pool = await getPool();
   await ensureUserProfileColumns(pool);
 
-  const res = await pool
-    .request()
-    .input('identifier', identifier)
-    .query(`
-      SELECT user_id, reset_otp,
-             CASE WHEN reset_otp_expires >= GETDATE() THEN 1 ELSE 0 END AS is_valid_time
-      FROM users
-      WHERE LOWER(email) = LOWER(@identifier) OR phone = @identifier
-    `);
-
-  const user = res.recordset[0];
+  const user = await findUserByIdentifier(pool, identifier);
   if (!user) {
     throw new AppError('Không tìm thấy tài khoản người dùng.', 404);
   }
 
-  if (!user.reset_otp || String(user.reset_otp).trim() !== otp) {
-    throw new AppError('Mã xác thực OTP không chính xác. Vui lòng kiểm tra lại.', 400);
-  }
-
-  if (!user.is_valid_time) {
-    throw new AppError('Mã xác thực OTP đã hết hạn (quá 10 phút). Vui lòng yêu cầu mã mới.', 400);
-  }
+  const verified = await verifyEmailOtp({
+    email: user.email,
+    purpose: OTP_PURPOSES.FORGOT_PASSWORD,
+    otp,
+    consume: false,
+    issueVerifyToken: true,
+  });
 
   return {
     valid: true,
+    resetToken: verified.verifyToken,
+    expiresInMinutes: 10,
     message: 'Xác thực mã OTP thành công. Vui lòng thiết lập mật khẩu mới.',
   };
 }
 
 /**
- * [4.1 - S3-01] Đặt lại mật khẩu mới sau khi xác thực OTP thành công.
+ * [4.1 - S3-01] Bước 3 Đặt lại mật khẩu mới sau khi xác thực OTP thành công.
+ * Gửi email thông báo xác nhận bảo mật sau khi đổi mật khẩu.
  */
 export async function resetPassword(data = {}) {
-  const identifier = (data.identifier || data.email || '').trim();
+  const identifier = String(data.identifier || data.email || '').trim();
+  const resetToken = String(data.resetToken || '').trim();
   const otp = String(data.otp || '').trim();
   const newPassword = data.newPassword || data.password || '';
 
-  if (!identifier || !otp) {
-    throw new AppError('Thiếu thông tin tài khoản hoặc mã xác thực OTP.', 400);
+  if (!identifier || (!resetToken && !otp)) {
+    throw new AppError('Thiếu thông tin tài khoản hoặc phiên xác thực OTP.', 400);
   }
-  if (!newPassword || newPassword.length < 6) {
+  if (!newPassword || String(newPassword).length < 6) {
     throw new AppError('Mật khẩu mới phải có tối thiểu 6 ký tự.', 400);
   }
 
-  await verifyResetOtp({ identifier, otp });
-
   const pool = await getPool();
-  const hashedPassword = await bcrypt.hash(newPassword, SALT_ROUNDS);
+  await ensureUserProfileColumns(pool);
 
-  const updateRes = await pool
+  const user = await findUserByIdentifier(pool, identifier);
+  if (!user) {
+    throw new AppError('Không tìm thấy tài khoản người dùng.', 404);
+  }
+
+  if (resetToken) {
+    await consumeOtpVerifyToken({
+      email: user.email,
+      purpose: OTP_PURPOSES.FORGOT_PASSWORD,
+      verifyToken: resetToken,
+    });
+  } else {
+    await verifyEmailOtp({
+      email: user.email,
+      purpose: OTP_PURPOSES.FORGOT_PASSWORD,
+      otp,
+      consume: true,
+    });
+  }
+
+  const hashedPassword = await bcrypt.hash(String(newPassword), SALT_ROUNDS);
+
+  await pool
     .request()
-    .input('identifier', identifier)
+    .input('userId', user.user_id)
     .input('password', hashedPassword)
     .query(`
       UPDATE users
       SET password_hash = @password,
+          email_verified = 1,
           reset_otp = NULL,
           reset_otp_expires = NULL
-      OUTPUT INSERTED.user_id, INSERTED.full_name, INSERTED.email
-      WHERE LOWER(email) = LOWER(@identifier) OR phone = @identifier
+      WHERE user_id = @userId
     `);
 
-  const updated = updateRes.recordset[0];
-  if (updated) {
-    await createAuthNotificationSafe(
-      pool,
-      updated.user_id,
-      'Mật khẩu đã được đặt lại thành công',
-      'Mật khẩu tài khoản SportLink của bạn vừa được thay đổi thông qua quy trình khôi phục OTP.'
-    );
-  }
+  await createAuthNotificationSafe(
+    pool,
+    user.user_id,
+    'Mật khẩu đã được đặt lại thành công',
+    'Mật khẩu tài khoản SportLink của bạn vừa được thay đổi thông qua quy trình xác thực Email OTP.'
+  );
+
+  await sendPasswordChangedNoticeEmailSafe({
+    to: user.email,
+    fullName: user.full_name,
+    actionLabel: 'Khôi phục mật khẩu qua Email OTP',
+  });
 
   return {
     success: true,
@@ -537,8 +689,8 @@ export async function getUserById(userId) {
     .request()
     .input('id', userId)
     .query(`
-      SELECT user_id, full_name, phone, email, role, avatar_url, reputation_score,
-             status, gender, dob, address, bio, favorite_sports, created_at,
+      SELECT user_id, full_name, phone, email, password_hash, role, avatar_url, reputation_score,
+             status, gender, dob, address, bio, favorite_sports, email_verified, created_at,
              CONVERT(VARCHAR(10), date_of_birth, 23) AS date_of_birth
       FROM users
       WHERE user_id = @id
@@ -547,7 +699,6 @@ export async function getUserById(userId) {
   const user = result.recordset[0];
   if (!user) return null;
 
-  // Thống kê hoạt động đặt sân của người chơi
   let stats = {
     totalBookings: 0,
     upcomingBookings: 0,
@@ -610,6 +761,8 @@ export async function getUserById(userId) {
     phone: user.phone || '',
     email: user.email,
     role: (user.role || 'PLAYER').toLowerCase(),
+    emailVerified: Boolean(user.email_verified ?? true),
+    hasPassword: !String(user.password_hash || '').startsWith('GOOGLE_AUTH_'),
     avatarUrl: user.avatar_url || null,
     reputationScore: Number(user.reputation_score ?? 5.0),
     status: user.status || 'ACTIVE',
@@ -629,8 +782,7 @@ export async function getUserById(userId) {
 
 /**
  * [4.1 - S3-02] Cập nhật thông tin hồ sơ cá nhân người chơi & đồng bộ sang bảng customers.
- * @param {number} userId
- * @param {{ fullName?: string, phone?: string, gender?: string, dob?: string, address?: string, bio?: string, favoriteSports?: string[] | string }} data
+ * Áp dụng cùng bộ kiểm tra số điện thoại di động Việt Nam thật.
  */
 export async function updateProfile(userId, data = {}) {
   const pool = await getPool();
@@ -653,18 +805,20 @@ export async function updateProfile(userId, data = {}) {
     throw new AppError('Họ và tên không được để trống.', 400);
   }
 
-  const phone =
-    data.phone !== undefined
-      ? data.phone === null
-        ? null
-        : String(data.phone).trim().replace(/\s+/g, '') || null
-      : cleanStr(current.phone);
-
-  if (phone && !/^(0|\+84)[0-9]{8,10}$/.test(phone)) {
-    throw new AppError('Số điện thoại không hợp lệ (cần 10 chữ số, ví dụ: 0912345678).', 400);
+  let phone = cleanStr(current.phone);
+  if (data.phone !== undefined) {
+    const rawIncomingPhone = cleanStr(data.phone);
+    if (rawIncomingPhone) {
+      const checked = assertRealVietnamPhone(rawIncomingPhone, { required: true });
+      phone = checked.phone;
+    } else if (current.phone) {
+      throw new AppError('Số điện thoại liên hệ không được để trống.', 400);
+    } else {
+      phone = null;
+    }
   }
 
-  // Kiểm tra trùng số điện thoại với người dùng khác
+  // Kiểm tra trùng số điện thoại (đã chuẩn hóa) với người dùng khác
   if (phone && phone !== current.phone) {
     const dupPhone = await pool
       .request()
@@ -699,10 +853,12 @@ export async function updateProfile(userId, data = {}) {
   const favTokens = favValues.map((v) => String(v).trim()).filter(Boolean);
   let favSportIds = favTokens;
   if (favTokens.some((t) => !/^\d+$/.test(t))) {
-    // Có tên môn thể thao → tra cứu sang sport_id để lưu thống nhất
     const sportsRes = await pool.request().query('SELECT sport_id, sport_name FROM sports');
     const byName = new Map(
-      sportsRes.recordset.map((r) => [String(r.sport_name || '').trim().toLowerCase(), Number(r.sport_id)])
+      sportsRes.recordset.map((r) => [
+        String(r.sport_name || '').trim().toLowerCase(),
+        Number(r.sport_id),
+      ])
     );
     favSportIds = favTokens
       .map((t) => (/^\d+$/.test(t) ? Number(t) : byName.get(t.toLowerCase())))
@@ -734,44 +890,116 @@ export async function updateProfile(userId, data = {}) {
     `);
 
   // Đồng bộ Họ tên & SĐT sang bảng customers (CRM)
-  try {
-    await pool
-      .request()
-      .input('userId', userId)
-      .input('fullName', fullName)
-      .input('phone', phone)
-      .query(`
-        IF EXISTS (SELECT * FROM sys.tables WHERE name = 'customers')
-        BEGIN
-          UPDATE customers
-          SET full_name = @fullName,
-              phone = CASE WHEN NOT EXISTS (SELECT 1 FROM customers WHERE phone = @phone AND user_id <> @userId) THEN @phone ELSE phone END,
-              updated_at = GETDATE()
-          WHERE user_id = @userId
-        END
-      `);
-  } catch {
-    // ignore customer sync conflict
+  if (phone) {
+    try {
+      await pool
+        .request()
+        .input('userId', userId)
+        .input('fullName', fullName)
+        .input('phone', phone)
+        .input('email', current.email)
+        .query(`
+          IF EXISTS (SELECT * FROM sys.tables WHERE name = 'customers')
+          BEGIN
+            IF EXISTS (SELECT 1 FROM customers WHERE user_id = @userId)
+            BEGIN
+              UPDATE customers
+              SET full_name = @fullName,
+                  phone = CASE WHEN NOT EXISTS (SELECT 1 FROM customers WHERE phone = @phone AND user_id <> @userId) THEN @phone ELSE phone END,
+                  updated_at = GETDATE()
+              WHERE user_id = @userId;
+            END
+            ELSE IF NOT EXISTS (SELECT 1 FROM customers WHERE phone = @phone)
+            BEGIN
+              INSERT INTO customers (user_id, full_name, phone, email, reputation_score, status, created_at, updated_at)
+              VALUES (@userId, @fullName, @phone, @email, 5.0, 'ACTIVE', GETDATE(), GETDATE());
+            END
+          END
+        `);
+    } catch {
+      // ignore customer sync conflict
+    }
   }
 
   return getUserById(userId);
 }
 
 /**
- * [4.1 - S3-02] Đổi mật khẩu trong trang Hồ sơ người chơi.
+ * [4.1 - S3-02] Gửi mã OTP 6 chữ số về Email để xác nhận đặt lại / đổi mật khẩu trong trang Hồ sơ.
+ */
+export async function requestChangePasswordOtp(userId, context = {}) {
+  const pool = await getPool();
+  await ensureUserProfileColumns(pool);
+
+  const res = await pool
+    .request()
+    .input('userId', userId)
+    .query('SELECT user_id, full_name, email, status FROM users WHERE user_id = @userId');
+
+  const user = res.recordset[0];
+  if (!user) {
+    throw new AppError('Không tìm thấy tài khoản người dùng.', 404);
+  }
+
+  const status = (user.status || 'ACTIVE').toUpperCase();
+  if (status === 'LOCKED' || status === 'INACTIVE') {
+    throw new AppError('Tài khoản này đang bị khóa hoặc ngừng hoạt động.', 403);
+  }
+
+  if (!user.email) {
+    throw new AppError('Tài khoản chưa có địa chỉ email để nhận mã OTP.', 400);
+  }
+
+  const issued = await issueEmailOtp({
+    email: user.email,
+    userId: user.user_id,
+    purpose: OTP_PURPOSES.CHANGE_PASSWORD,
+    ipAddress: context.ipAddress || null,
+  });
+
+  try {
+    await sendChangePasswordOtpEmail({
+      to: user.email,
+      fullName: user.full_name,
+      otp: issued.otp,
+      expiresMinutes: issued.expiresInMinutes,
+    });
+  } catch (mailErr) {
+    await rollbackIssuedOtp(issued.otpId);
+    throw mailErr;
+  }
+
+  return {
+    maskedEmail: issued.maskedEmail,
+    expiresInMinutes: issued.expiresInMinutes,
+    resendAfterSeconds: issued.resendAfterSeconds,
+    message: `Đã gửi mã xác thực OTP 6 chữ số tới email ${issued.maskedEmail}.`,
+  };
+}
+
+/**
+ * [4.1 - S3-02] Đặt lại / Đổi mật khẩu trong trang Hồ sơ người chơi (bắt buộc xác thực Email OTP).
  */
 export async function changePassword(userId, data = {}) {
-  const { currentPassword, newPassword } = data;
+  const { currentPassword, newPassword, otp } = data;
 
   if (!newPassword || String(newPassword).length < 6) {
     throw new AppError('Mật khẩu mới phải có tối thiểu 6 ký tự.', 400);
   }
+  if (!otp || !String(otp).trim()) {
+    throw new AppError(
+      'Vui lòng yêu cầu gửi mã OTP về email và nhập mã OTP 6 chữ số để xác nhận đặt lại mật khẩu.',
+      400
+    );
+  }
 
   const pool = await getPool();
+  await ensureUserProfileColumns(pool);
+
   const res = await pool
     .request()
     .input('userId', userId)
-    .query('SELECT user_id, password_hash FROM users WHERE user_id = @userId');
+    .query('SELECT user_id, full_name, email, password_hash FROM users WHERE user_id = @userId');
 
   const user = res.recordset[0];
   if (!user) {
@@ -787,25 +1015,41 @@ export async function changePassword(userId, data = {}) {
     if (!isMatch) {
       throw new AppError('Mật khẩu hiện tại không chính xác.', 400);
     }
+    if (String(currentPassword) === String(newPassword)) {
+      throw new AppError('Mật khẩu mới phải khác với mật khẩu hiện tại.', 400);
+    }
   }
 
-  const hashedNew = await bcrypt.hash(newPassword, SALT_ROUNDS);
+  await verifyEmailOtp({
+    email: user.email,
+    purpose: OTP_PURPOSES.CHANGE_PASSWORD,
+    otp: String(otp).trim(),
+    consume: true,
+  });
+
+  const hashedNew = await bcrypt.hash(String(newPassword), SALT_ROUNDS);
   await pool
     .request()
     .input('userId', userId)
     .input('password', hashedNew)
-    .query('UPDATE users SET password_hash = @password WHERE user_id = @userId');
+    .query('UPDATE users SET password_hash = @password, email_verified = 1 WHERE user_id = @userId');
 
   await createAuthNotificationSafe(
     pool,
     userId,
-    'Đổi mật khẩu tài khoản thành công',
-    'Mật khẩu đăng nhập SportLink của bạn đã được cập nhật thành công.'
+    'Đặt lại mật khẩu tài khoản thành công',
+    'Mật khẩu đăng nhập SportLink của bạn vừa được cập nhật thành công thông qua xác thực Email OTP.'
   );
+
+  await sendPasswordChangedNoticeEmailSafe({
+    to: user.email,
+    fullName: user.full_name,
+    actionLabel: 'Đặt lại mật khẩu trong Hồ sơ cá nhân (Email OTP)',
+  });
 
   return {
     success: true,
-    message: 'Đổi mật khẩu thành công!',
+    message: 'Đặt lại mật khẩu thành công! Email xác nhận bảo mật đã được gửi tới hộp thư của bạn.',
   };
 }
 

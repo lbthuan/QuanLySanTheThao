@@ -1,6 +1,43 @@
 import * as authService from './auth.service.js';
 import { AppError } from '../../core/errors/AppError.js';
 
+function getClientIp(req) {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.ip || req.socket?.remoteAddress || null;
+}
+
+export async function requestRegisterOtp(req, res, next) {
+  try {
+    const result = await authService.requestRegisterOtp(req.body, {
+      ipAddress: getClientIp(req),
+    });
+    res.json({
+      success: true,
+      message: result.message,
+      data: result,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function verifyRegisterOtp(req, res, next) {
+  try {
+    const result = await authService.verifyRegisterOtp(req.body);
+    res.status(201).json({
+      success: true,
+      message: 'Xác thực email & đăng ký tài khoản người chơi thành công.',
+      token: result.token,
+      data: result.user,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function register(req, res, next) {
   try {
     const result = await authService.register(req.body);
@@ -17,7 +54,9 @@ export async function register(req, res, next) {
 
 export async function forgotPassword(req, res, next) {
   try {
-    const result = await authService.forgotPassword(req.body);
+    const result = await authService.forgotPassword(req.body, {
+      ipAddress: getClientIp(req),
+    });
     res.json({
       success: true,
       message: result.message,
@@ -61,6 +100,21 @@ export async function updateProfile(req, res, next) {
       success: true,
       message: 'Cập nhật hồ sơ cá nhân thành công.',
       data: updatedUser,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function requestChangePasswordOtp(req, res, next) {
+  try {
+    const result = await authService.requestChangePasswordOtp(req.user.id, {
+      ipAddress: getClientIp(req),
+    });
+    res.json({
+      success: true,
+      message: result.message,
+      data: result,
     });
   } catch (err) {
     next(err);

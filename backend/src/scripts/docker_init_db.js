@@ -6,6 +6,7 @@ import { runMatchJoinRequestMigration } from './migrate_match_join_requests.js';
 import { runTeamJoinRequestMigration } from './migrate_team_join_requests.js';
 import { runSprint2Seed } from './seed_sprint2.js';
 import { runSprint4LuanMigration } from './migrate_sprint4_luan.js';
+import { runAuthOtpMigration } from './migrate_auth_otp.js';
 
 const MAX_RETRIES = parseInt(process.env.DB_INIT_MAX_RETRIES || '30', 10);
 const RETRY_DELAY_MS = parseInt(process.env.DB_INIT_RETRY_DELAY_MS || '2000', 10);
@@ -211,9 +212,10 @@ async function main() {
     console.log('⏭️  Bỏ qua seed dữ liệu mẫu (RUN_SEED=false).');
   }
 
-  // 7. Migration & seed Sprint 4 (deposit_rate, teams, challenges, ELO...)
+  // 7. Migration & seed Sprint 4 (deposit_rate, teams, challenges, ELO...) & Auth OTP
   await runSprint4LuanMigration();
   await runTeamJoinRequestMigration();
+  await runAuthOtpMigration();
 
   console.log('==============================================================');
   console.log('✅ SportLink Docker DB Init hoàn tất thành công!');

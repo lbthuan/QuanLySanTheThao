@@ -8,8 +8,26 @@ export interface LoginPayload {
 
 export interface RegisterPayload extends LoginPayload {
   fullName: string;
-  phone?: string;
+  phone: string;
+  otp?: string;
   role?: UserRole;
+}
+
+export interface RequestRegisterOtpPayload {
+  fullName: string;
+  phone: string;
+  email: string;
+  password: string;
+}
+
+export interface RequestRegisterOtpResponse {
+  email: string;
+  maskedEmail: string;
+  phone: string;
+  carrier: string | null;
+  expiresInMinutes: number;
+  resendAfterSeconds: number;
+  message: string;
 }
 
 export interface RawUserData {
@@ -22,6 +40,8 @@ export interface RawUserData {
   Email?: string;
   role?: UserRole;
   Role?: UserRole;
+  emailVerified?: boolean;
+  needsPhoneUpdate?: boolean;
   avatarUrl?: string;
   avatar_url?: string;
   reputationScore?: number;
@@ -49,6 +69,8 @@ export interface PlayerProfileData {
   phone: string;
   email: string;
   role: UserRole;
+  emailVerified?: boolean;
+  hasPassword?: boolean;
   avatarUrl: string | null;
   reputationScore: number;
   status: string;
@@ -67,7 +89,20 @@ export interface ForgotPasswordResponse {
   maskedEmail: string;
   fullName: string;
   expiresInMinutes: number;
-  sandboxOtp: string;
+  resendAfterSeconds?: number;
+  message: string;
+}
+
+export interface VerifyResetOtpResponse {
+  valid: boolean;
+  resetToken: string;
+  expiresInMinutes: number;
+}
+
+export interface ChangePasswordOtpResponse {
+  maskedEmail: string;
+  expiresInMinutes: number;
+  resendAfterSeconds: number;
   message: string;
 }
 
@@ -90,6 +125,25 @@ export async function loginWithGoogle(credential: string): Promise<LoginResponse
   return res.data;
 }
 
+export async function requestRegisterOtpApi(
+  payload: RequestRegisterOtpPayload
+): Promise<{
+  success: boolean;
+  message: string;
+  data: RequestRegisterOtpResponse;
+}> {
+  const res = await api.post('/auth/register/request-otp', payload);
+  return res.data;
+}
+
+export async function verifyRegisterOtpApi(payload: {
+  email: string;
+  otp: string;
+}): Promise<LoginResponse> {
+  const res = await api.post<LoginResponse>('/auth/register/verify-otp', payload);
+  return res.data;
+}
+
 export async function register(payload: RegisterPayload): Promise<LoginResponse> {
   const res = await api.post<LoginResponse>('/auth/register', payload);
   return res.data;
@@ -107,14 +161,15 @@ export async function forgotPasswordApi(identifier: string): Promise<{
 export async function verifyResetOtpApi(payload: {
   identifier: string;
   otp: string;
-}): Promise<{ success: boolean; message: string; data: { valid: boolean } }> {
+}): Promise<{ success: boolean; message: string; data: VerifyResetOtpResponse }> {
   const res = await api.post('/auth/verify-reset-otp', payload);
   return res.data;
 }
 
 export async function resetPasswordApi(payload: {
   identifier: string;
-  otp: string;
+  resetToken?: string;
+  otp?: string;
   newPassword: string;
 }): Promise<{ success: boolean; message: string }> {
   const res = await api.post('/auth/reset-password', payload);
@@ -144,9 +199,19 @@ export async function updateProfileApi(
   return res.data;
 }
 
+export async function requestChangePasswordOtpApi(): Promise<{
+  success: boolean;
+  message: string;
+  data: ChangePasswordOtpResponse;
+}> {
+  const res = await api.post('/auth/change-password/request-otp');
+  return res.data;
+}
+
 export async function changePasswordApi(payload: {
   currentPassword?: string;
   newPassword: string;
+  otp: string;
 }): Promise<{ success: boolean; message: string }> {
   const res = await api.put('/auth/change-password', payload);
   return res.data;

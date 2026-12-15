@@ -10,7 +10,11 @@ export function errorHandler(err, req, res, next) {
   // Xử lý lỗi trùng lặp dữ liệu (Unique Constraint) trong SQL Server
   if (err.number === 2627 || err.number === 2601) {
     statusCode = 409;
-    message = 'Dữ liệu đã tồn tại trong hệ thống (email hoặc mã bị trùng lặp).';
+    if (String(err.message || '').includes('UX_users_phone_not_null')) {
+      message = 'Số điện thoại này đã được đăng ký tài khoản khác trong hệ thống.';
+    } else {
+      message = 'Dữ liệu đã tồn tại trong hệ thống (email hoặc mã bị trùng lặp).';
+    }
   }
 
   // Xử lý lỗi giới hạn tải tệp của Multer

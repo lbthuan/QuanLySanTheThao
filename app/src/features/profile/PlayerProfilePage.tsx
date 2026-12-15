@@ -3,13 +3,33 @@ import { Link } from 'react-router';
 import { useAuthStore } from '../../shared/stores/authStore';
 import { reputationApi, type UserReputationData } from '../reputation/reputationApi';
 import { getMyBookingsApi, type PlayerBookingItem } from '../booking/booking.api';
-import { getProfile, updateProfileApi, uploadAvatarApi } from '../auth/auth.api';
+import {
+  getProfile,
+  updateProfileApi,
+  uploadAvatarApi,
+  requestChangePasswordOtpApi,
+  changePasswordApi,
+} from '../auth/auth.api';
 import { getAllSportsApi, type SportItem } from '../sports/sport.api';
-import { AlertTriangle, Ban, CalendarDays, Camera, Check, Mail, Plus, Star } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Ban,
+  CalendarDays,
+  Camera,
+  Check,
+  KeyRound,
+  Mail,
+  MailCheck,
+  Plus,
+  RefreshCw,
+  Star,
+} from 'lucide-react';
 import { formatCurrency } from '../../shared/utils/format';
+import { validateRealVietnamPhone } from '../../shared/utils/phoneValidator';
+import OtpInput from '../../shared/components/OtpInput';
 import AppIcon from '../../shared/components/AppIcon';
 import ImageCropModal from '../../shared/components/ImageCropModal';
-import { ArrowRight } from 'lucide-react';
 
 const GENDER_LABEL: Record<string, string> = { MALE: 'Nam', FEMALE: 'Nữ', OTHER: 'Khác' };
 
@@ -49,8 +69,8 @@ function formatDateVi(iso: string | null | undefined): string {
 }
 
 /**
- * Hồ sơ cá nhân của người chơi: thông tin tài khoản, điểm uy tín,
- * lịch sử biến động điểm và các đơn đặt sân gần đây.
+ * Hồ sơ cá nhân của người chơi: thông tin tài khoản, bảo mật đặt lại mật khẩu qua Email OTP,
+ * điểm uy tín, lịch sử biến động điểm và các đơn đặt sân gần đây.
  */
 export default function PlayerProfilePage() {
   const { user, updateUserInfo } = useAuthStore();
@@ -66,6 +86,7 @@ export default function PlayerProfilePage() {
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const [saveErr, setSaveErr] = useState<string | null>(null);
+  const [savedPhoneOnServer, setSavedPhoneOnServer] = useState('');
   const [form, setForm] = useState({
     fullName: '',
     phone: '',
@@ -74,6 +95,30 @@ export default function PlayerProfilePage() {
     address: '',
     favoriteSports: [] as number[],
   });
+
+  // Trạng thái đặt lại mật khẩu qua Email OTP trong Hồ sơ
+  const [hasPassword, setHasPassword] = useState(true);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [showPwd, setShowPwd] = useState(false);
+  const [pwdOtp, setPwdOtp] = useState('');
+  const [pwdOtpSent, setPwdOtpSent] = useState(false);
+  const [pwdMaskedEmail, setPwdMaskedEmail] = useState('');
+  const [pwdExpiresMin, setPwdExpiresMin] = useState(5);
+  const [pwdCooldown, setPwdCooldown] = useState(0);
+  const [sendingPwdOtp, setSendingPwdOtp] = useState(false);
+  const [savingPwd, setSavingPwd] = useState(false);
+  const [pwdMsg, setPwdMsg] = useState<string | null>(null);
+  const [pwdErr, setPwdErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (pwdCooldown <= 0) return;
+    const timer = window.setInterval(() => {
+      setPwdCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [pwdCooldown]);
 
   useEffect(() => {
     if (!user) {
@@ -99,20 +144,20 @@ export default function PlayerProfilePage() {
     };
   }, [user]);
 
-  // Danh mục môn thể thao để chọn môn yêu thích
   useEffect(() => {
     getAllSportsApi()
       .then((list) => setSports(Array.isArray(list) ? list : []))
       .catch(() => {});
   }, []);
 
-  // Nạp hồ sơ đầy đủ (SĐT, giới tính, ngày sinh, địa chỉ, môn yêu thích)
   useEffect(() => {
     if (!user) return;
     let cancelled = false;
     getProfile()
-      .then((p: any) => {
+      .then((p) => {
         if (cancelled || !p) return;
+        setHasPassword(p.hasPassword !== false);
+        setSavedPhoneOnServer(p.phone || '');
         setForm({
           fullName: p.fullName || user.fullName || '',
           phone: p.phone || '',
@@ -122,7 +167,7 @@ export default function PlayerProfilePage() {
           favoriteSports: Array.isArray(p.favoriteSports) ? p.favoriteSports : [],
         });
         updateUserInfo({
-          phone: p.phone || null,
+          phone: p.phone || undefined,
           gender: p.gender || null,
           dateOfBirth: p.dateOfBirth || null,
           address: p.address || null,
@@ -135,15 +180,34 @@ export default function PlayerProfilePage() {
     };
   }, [user?.id]);
 
+  const phoneValidation = validateRealVietnamPhone(form.phone, {
+    required: Boolean(savedPhoneOnServer),
+  });
+
   async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
-    setSaving(true);
     setSaveMsg(null);
     setSaveErr(null);
+
+    if (form.phone.trim() || savedPhoneOnServer) {
+      const check = validateRealVietnamPhone(form.phone, { required: true });
+      if (!check.valid) {
+        setSaveErr(
+          check.message || 'Vui lòng nhập số điện thoại di động Việt Nam thật gồm 10 chữ số.'
+        );
+        return;
+      }
+    }
+
+    setSaving(true);
     try {
+      const normalizedPhone = form.phone.trim()
+        ? validateRealVietnamPhone(form.phone, { required: true }).normalized
+        : null;
+
       const res = await updateProfileApi({
         fullName: form.fullName.trim() || undefined,
-        phone: form.phone.trim() || null,
+        phone: normalizedPhone,
         gender: form.gender || null,
         dateOfBirth: form.dateOfBirth || null,
         address: form.address.trim() || null,
@@ -151,6 +215,8 @@ export default function PlayerProfilePage() {
       });
       const updated = res?.data;
       if (updated) {
+        setSavedPhoneOnServer(updated.phone || '');
+        setForm((prev) => ({ ...prev, phone: updated.phone || '' }));
         updateUserInfo({
           fullName: updated.fullName || form.fullName,
           phone: updated.phone || undefined,
@@ -167,6 +233,91 @@ export default function PlayerProfilePage() {
       setSaveErr(e.response?.data?.message || 'Không thể cập nhật hồ sơ.');
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleSendChangePasswordOtp() {
+    setPwdErr(null);
+    setPwdMsg(null);
+
+    if (hasPassword && !currentPassword) {
+      setPwdErr('Vui lòng nhập mật khẩu hiện tại trước khi yêu cầu mã OTP.');
+      return;
+    }
+    if (!newPassword || newPassword.length < 6) {
+      setPwdErr('Mật khẩu mới phải có tối thiểu 6 ký tự.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPwdErr('Mật khẩu xác nhận không khớp.');
+      return;
+    }
+    if (hasPassword && currentPassword === newPassword) {
+      setPwdErr('Mật khẩu mới phải khác với mật khẩu hiện tại.');
+      return;
+    }
+
+    setSendingPwdOtp(true);
+    try {
+      const res = await requestChangePasswordOtpApi();
+      setPwdOtpSent(true);
+      setPwdOtp('');
+      setPwdMaskedEmail(res.data.maskedEmail || user?.email || '');
+      setPwdExpiresMin(res.data.expiresInMinutes || 5);
+      setPwdCooldown(res.data.resendAfterSeconds ?? 60);
+      setPwdMsg(res.message);
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { message?: string } } };
+      setPwdErr(e.response?.data?.message || 'Không thể gửi mã OTP lúc này.');
+    } finally {
+      setSendingPwdOtp(false);
+    }
+  }
+
+  async function handleConfirmChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setPwdErr(null);
+    setPwdMsg(null);
+
+    if (hasPassword && !currentPassword) {
+      setPwdErr('Vui lòng nhập mật khẩu hiện tại.');
+      return;
+    }
+    if (!newPassword || newPassword.length < 6) {
+      setPwdErr('Mật khẩu mới phải có tối thiểu 6 ký tự.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPwdErr('Mật khẩu xác nhận không khớp.');
+      return;
+    }
+    if (!/^\d{6}$/.test(pwdOtp.trim())) {
+      setPwdErr('Vui lòng nhập mã xác thực OTP gồm đúng 6 chữ số đã gửi về email.');
+      return;
+    }
+
+    setSavingPwd(true);
+    try {
+      const res = await changePasswordApi({
+        currentPassword: hasPassword ? currentPassword : '',
+        newPassword,
+        otp: pwdOtp.trim(),
+      });
+      setHasPassword(true);
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setPwdOtp('');
+      setPwdOtpSent(false);
+      setPwdMsg(res.message || 'Đặt lại mật khẩu thành công!');
+      setTimeout(() => setPwdMsg(null), 6000);
+    } catch (err: unknown) {
+      const e = err as { response?: { data?: { message?: string } } };
+      setPwdErr(
+        e.response?.data?.message || 'Không thể đặt lại mật khẩu. Vui lòng kiểm tra lại mã OTP.'
+      );
+    } finally {
+      setSavingPwd(false);
     }
   }
 
@@ -328,7 +479,9 @@ export default function PlayerProfilePage() {
                 {(user.role || 'player').toUpperCase()}
               </span>
               {tierInfo && (
-                <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${tierInfo.cls}`}>
+                <span
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${tierInfo.cls}`}
+                >
                   {tierInfo.label}
                 </span>
               )}
@@ -345,7 +498,13 @@ export default function PlayerProfilePage() {
               </strong>{' '}
               • Hạng thành viên:{' '}
               <strong className="text-gray-700">
-                {totalBookings >= 8 ? 'Kim cương' : totalBookings >= 4 ? 'Vàng' : totalBookings >= 2 ? 'Bạc' : 'Đồng'}
+                {totalBookings >= 8
+                  ? 'Kim cương'
+                  : totalBookings >= 4
+                    ? 'Vàng'
+                    : totalBookings >= 2
+                      ? 'Bạc'
+                      : 'Đồng'}
               </strong>
             </p>
             {restrictedUntil && (
@@ -394,7 +553,8 @@ export default function PlayerProfilePage() {
         <div>
           <h2 className="text-sm font-bold text-gray-900">Cập nhật Hồ sơ Người chơi</h2>
           <p className="text-[11px] text-gray-500 mt-0.5">
-            Thông tin Họ tên và Số điện thoại được tự động điền sẵn khi bạn đặt sân hoặc tham gia cáp kèo.
+            Thông tin Họ tên và Số điện thoại thật được tự động điền sẵn khi bạn đặt sân hoặc tham
+            gia cáp kèo.
           </p>
         </div>
 
@@ -411,12 +571,25 @@ export default function PlayerProfilePage() {
           </label>
 
           <label className="block">
-            <span className="text-xs font-semibold text-gray-700">Số điện thoại liên hệ</span>
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-gray-700">Số điện thoại liên hệ</span>
+              {form.phone.trim() ? (
+                phoneValidation.valid && phoneValidation.carrier ? (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-bold text-emerald-700">
+                    {phoneValidation.carrier}
+                  </span>
+                ) : null
+              ) : (
+                <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-700">
+                  Chưa bổ sung SĐT thật
+                </span>
+              )}
+            </div>
             <input
               type="tel"
               value={form.phone}
               onChange={(e) => setForm({ ...form, phone: e.target.value })}
-              placeholder="0923456789"
+              placeholder="Ví dụ: 0987654312"
               className="mt-1 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
             />
           </label>
@@ -513,6 +686,152 @@ export default function PlayerProfilePage() {
         </div>
       </form>
 
+      {/* Bảo mật & Đặt lại mật khẩu qua Email OTP */}
+      <form
+        onSubmit={handleConfirmChangePassword}
+        className="bg-white rounded-3xl p-5 border border-gray-200/80 shadow-sm space-y-4"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="inline-flex items-center gap-2 text-sm font-bold text-gray-900">
+              <KeyRound className="w-4 h-4 text-blue-600" />
+              <span>Bảo mật &amp; Đặt lại mật khẩu (Xác thực Email OTP)</span>
+            </h2>
+            <p className="text-[11px] text-gray-500 mt-0.5">
+              Để đảm bảo an toàn, mọi thao tác đặt lại mật khẩu đều yêu cầu mã OTP 6 chữ số gửi về
+              hộp thư <strong>{user.email}</strong>.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowPwd(!showPwd)}
+            className="self-start sm:self-auto text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
+          >
+            {showPwd ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+          </button>
+        </div>
+
+        <div
+          className={`grid grid-cols-1 ${
+            hasPassword ? 'md:grid-cols-3' : 'md:grid-cols-2'
+          } gap-3`}
+        >
+          {hasPassword && (
+            <label className="block">
+              <span className="text-xs font-semibold text-gray-700">Mật khẩu hiện tại *</span>
+              <input
+                type={showPwd ? 'text' : 'password'}
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                placeholder="Nhập mật khẩu đang dùng"
+                className="mt-1 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+              />
+            </label>
+          )}
+
+          <label className="block">
+            <span className="text-xs font-semibold text-gray-700">Mật khẩu mới *</span>
+            <input
+              type={showPwd ? 'text' : 'password'}
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Tối thiểu 6 ký tự"
+              className="mt-1 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </label>
+
+          <label className="block">
+            <span className="text-xs font-semibold text-gray-700">Xác nhận mật khẩu mới *</span>
+            <input
+              type={showPwd ? 'text' : 'password'}
+              value={confirmNewPassword}
+              onChange={(e) => setConfirmNewPassword(e.target.value)}
+              placeholder="Nhập lại mật khẩu mới"
+              className="mt-1 w-full rounded-xl border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+            />
+          </label>
+        </div>
+
+        {pwdOtpSent && (
+          <div className="p-4 rounded-2xl bg-blue-50/60 border border-blue-200 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-bold text-blue-800">
+                <MailCheck className="w-4 h-4 shrink-0" />
+                <span>
+                  Nhập mã OTP đã gửi tới {pwdMaskedEmail || user.email} (hạn {pwdExpiresMin} phút)
+                </span>
+              </span>
+              <button
+                type="button"
+                disabled={pwdCooldown > 0 || sendingPwdOtp}
+                onClick={handleSendChangePasswordOtp}
+                className="inline-flex items-center gap-1 font-bold text-blue-600 hover:text-blue-700 disabled:text-gray-400 cursor-pointer disabled:cursor-not-allowed"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${sendingPwdOtp ? 'animate-spin' : ''}`} />
+                <span>
+                  {pwdCooldown > 0
+                    ? `Gửi lại sau ${pwdCooldown}s`
+                    : sendingPwdOtp
+                      ? 'Đang gửi...'
+                      : 'Gửi lại mã OTP'}
+                </span>
+              </button>
+            </div>
+
+            <div className="max-w-sm">
+              <OtpInput value={pwdOtp} onChange={setPwdOtp} disabled={savingPwd} autoFocus />
+            </div>
+          </div>
+        )}
+
+        {pwdErr && (
+          <p className="inline-flex items-center gap-1.5 text-xs text-rose-600">
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            {pwdErr}
+          </p>
+        )}
+        {pwdMsg && (
+          <p className="inline-flex items-center gap-1.5 text-xs text-emerald-600">
+            <Check className="w-3.5 h-3.5 shrink-0" />
+            {pwdMsg}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center justify-end gap-2.5">
+          {!pwdOtpSent ? (
+            <button
+              type="button"
+              disabled={sendingPwdOtp}
+              onClick={handleSendChangePasswordOtp}
+              className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+            >
+              {sendingPwdOtp ? 'Đang gửi mã OTP...' : 'Nhận mã OTP qua Email'}
+            </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setPwdOtpSent(false);
+                  setPwdOtp('');
+                  setPwdErr(null);
+                }}
+                className="px-3.5 py-2.5 rounded-xl border border-gray-300 hover:bg-gray-50 text-gray-700 text-xs font-semibold cursor-pointer"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                disabled={savingPwd || pwdOtp.trim().length < 6}
+                className="px-4 py-2.5 rounded-xl bg-[#0c2f68] hover:bg-[#0a2554] disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+              >
+                {savingPwd ? 'Đang xác thực & lưu...' : 'Xác nhận đặt lại mật khẩu'}
+              </button>
+            </>
+          )}
+        </div>
+      </form>
+
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         {/* Lịch sử điểm uy tín */}
         <div className="bg-white rounded-3xl p-5 border border-gray-200/80 shadow-sm">
@@ -542,7 +861,8 @@ export default function PlayerProfilePage() {
                     }`}
                   >
                     {Number(h.delta) > 0 ? '+' : ''}
-                    {Number(h.delta).toFixed(1)} <AppIcon icon={ArrowRight} /> {Number(h.score_after).toFixed(1)}
+                    {Number(h.delta).toFixed(1)} <AppIcon icon={ArrowRight} />{' '}
+                    {Number(h.score_after).toFixed(1)}
                   </span>
                 </li>
               ))}
@@ -574,7 +894,7 @@ export default function PlayerProfilePage() {
                   <tr className="bg-gray-50 text-gray-600 border-b border-gray-200">
                     <th className="p-2.5 text-left font-bold">Mã đơn</th>
                     <th className="p-2.5 text-left font-bold">Sân</th>
-                    <th className="p-2.5 text-left font-bold">Ngày & giờ</th>
+                    <th className="p-2.5 text-left font-bold">Ngày &amp; giờ</th>
                     <th className="p-2.5 text-right font-bold">Tổng tiền</th>
                     <th className="p-2.5 text-center font-bold">Trạng thái</th>
                   </tr>
