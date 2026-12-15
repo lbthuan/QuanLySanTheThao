@@ -23,7 +23,8 @@ const TIER_INFO: Record<string, { label: string; cls: string }> = {
 const BOOKING_STATUS_BADGE: Record<string, { label: string; cls: string }> = {
   COMPLETED: { label: 'Hoàn thành', cls: 'bg-emerald-50 text-emerald-700' },
   CONFIRMED: { label: 'Đã xác nhận', cls: 'bg-blue-50 text-blue-700' },
-  'CHECKED-IN': { label: 'Đang chơi', cls: 'bg-indigo-50 text-indigo-700' },
+  'CHECKED-IN': { label: 'Đã check-in', cls: 'bg-cyan-50 text-cyan-700' },
+  PLAYING: { label: 'Đang chơi', cls: 'bg-emerald-50 text-emerald-700' },
   HOLD: { label: 'Đang giữ chỗ', cls: 'bg-amber-50 text-amber-700' },
   PENDING: { label: 'Chờ xác nhận', cls: 'bg-amber-50 text-amber-700' },
   EXPIRED: { label: 'Hết hạn giữ chỗ', cls: 'bg-slate-100 text-slate-600' },
@@ -257,7 +258,7 @@ export default function PlayerProfilePage() {
   const totalBookings = bookings.length;
   const completedBookings = bookings.filter((b) => b.status === 'COMPLETED').length;
   const activeBookings = bookings.filter((b) =>
-    ['HOLD', 'PENDING', 'CONFIRMED', 'CHECKED-IN'].includes(b.status)
+    ['HOLD', 'PENDING', 'CONFIRMED', 'CHECKED-IN', 'PLAYING'].includes(b.status)
   ).length;
   const totalPaid = bookings
     .filter((b) => b.status !== 'CANCELLED')

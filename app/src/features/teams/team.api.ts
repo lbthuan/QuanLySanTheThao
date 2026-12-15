@@ -25,7 +25,6 @@ export interface TeamSummary {
   winStreak: number;
   winRate: number;
   tier: TeamTierInfo;
-  inviteCode: string;
   description: string;
   homeArea: string;
   logoUrl?: string | null;
@@ -33,6 +32,9 @@ export interface TeamSummary {
   memberCount: number;
   myRole: 'CAPTAIN' | 'VICE_CAPTAIN' | 'MEMBER' | null;
   isMember: boolean;
+  myJoinRequestId?: number | null;
+  myJoinRequestStatus?: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED' | string | null;
+  pendingJoinRequestCount?: number;
   createdAt: string;
 }
 
@@ -79,10 +81,67 @@ export interface TeamRankingHistoryItem {
   createdAt: string;
 }
 
+export interface TeamJoinRequestItem {
+  requestId: number;
+  teamId: number;
+  teamName: string;
+  sportId?: number | null;
+  sportName: string;
+  teamLevel: string;
+  teamHomeArea: string;
+  captainId?: number | null;
+  captainName: string;
+  userId: number;
+  applicantName: string;
+  applicantEmail: string;
+  applicantPhone: string;
+  applicantAvatar?: string | null;
+  applicantReputation: number;
+  applicantGender: string;
+  applicantDob?: string | null;
+  applicantAddress: string;
+  applicantBio: string;
+  position: string;
+  skillLevel: string;
+  preferredJerseyNumber?: number | null;
+  heightCm?: number | null;
+  weightKg?: number | null;
+  experience: string;
+  availability: string;
+  achievements: string;
+  introduction: string;
+  cvFileUrl?: string | null;
+  cvFileName?: string | null;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED' | 'CANCELLED';
+  responseNote: string;
+  respondedBy?: number | null;
+  respondedByName?: string | null;
+  respondedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SubmitTeamJoinRequestPayload {
+  fullName?: string;
+  contactPhone?: string;
+  position: string;
+  skillLevel: string;
+  preferredJerseyNumber?: number | string;
+  heightCm?: number | string;
+  weightKg?: number | string;
+  experience: string;
+  availability?: string;
+  achievements?: string;
+  introduction: string;
+  cvFile?: File | null;
+}
+
 export interface TeamDetail extends TeamSummary {
   members: TeamMemberItem[];
   pendingInvitations: TeamPendingInvitation[];
   rankingHistory: TeamRankingHistoryItem[];
+  myJoinRequest?: TeamJoinRequestItem | null;
+  joinRequests?: TeamJoinRequestItem[];
 }
 
 export interface MyInvitationItem {
@@ -281,8 +340,73 @@ export async function updateTeamApi(
   return res.data;
 }
 
-export async function joinTeamByCodeApi(inviteCode: string) {
-  const res = await api.post('/teams/join-by-code', { inviteCode });
+export async function submitTeamJoinRequestApi(
+  teamId: number,
+  payload: SubmitTeamJoinRequestPayload
+) {
+  if (payload.cvFile) {
+    const formData = new FormData();
+    if (payload.fullName) formData.append('fullName', payload.fullName);
+    if (payload.contactPhone) formData.append('contactPhone', payload.contactPhone);
+    formData.append('position', payload.position);
+    formData.append('skillLevel', payload.skillLevel);
+    if (payload.preferredJerseyNumber !== undefined && payload.preferredJerseyNumber !== '') {
+      formData.append('preferredJerseyNumber', String(payload.preferredJerseyNumber));
+    }
+    if (payload.heightCm !== undefined && payload.heightCm !== '') {
+      formData.append('heightCm', String(payload.heightCm));
+    }
+    if (payload.weightKg !== undefined && payload.weightKg !== '') {
+      formData.append('weightKg', String(payload.weightKg));
+    }
+    formData.append('experience', payload.experience);
+    if (payload.availability) formData.append('availability', payload.availability);
+    if (payload.achievements) formData.append('achievements', payload.achievements);
+    formData.append('introduction', payload.introduction);
+    formData.append('cvFile', payload.cvFile);
+
+    const res = await api.post(`/teams/${teamId}/join-requests`, formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+      },
+    });
+    return res.data;
+  }
+
+  const { cvFile: _ignored, ...jsonPayload } = payload;
+  const res = await api.post(`/teams/${teamId}/join-requests`, jsonPayload);
+  return res.data;
+}
+
+export async function getMyTeamJoinRequestsApi(): Promise<TeamJoinRequestItem[]> {
+  const res = await api.get('/teams/join-requests/mine');
+  return res.data.data || [];
+}
+
+export async function getCaptainTeamJoinRequestsApi(params?: {
+  status?: 'ALL' | 'PENDING' | 'APPROVED' | 'REJECTED';
+  teamId?: number;
+}): Promise<TeamJoinRequestItem[]> {
+  const res = await api.get('/teams/join-requests/manage', { params });
+  return res.data.data || [];
+}
+
+export async function getTeamJoinRequestsApi(teamId: number): Promise<TeamJoinRequestItem[]> {
+  const res = await api.get(`/teams/${teamId}/join-requests`);
+  return res.data.data || [];
+}
+
+export async function respondTeamJoinRequestApi(
+  teamId: number,
+  requestId: number,
+  payload: { action: 'APPROVE' | 'REJECT'; responseNote?: string }
+) {
+  const res = await api.post(`/teams/${teamId}/join-requests/${requestId}/respond`, payload);
+  return res.data;
+}
+
+export async function cancelTeamJoinRequestApi(teamId: number, requestId: number) {
+  const res = await api.delete(`/teams/${teamId}/join-requests/${requestId}`);
   return res.data;
 }
 

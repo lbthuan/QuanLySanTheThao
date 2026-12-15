@@ -26,6 +26,7 @@ import {
   ChevronRight,
   Clock,
   Phone,
+  Play,
   Plus,
   Star,
   Wallet,
@@ -34,6 +35,7 @@ import {
 } from "lucide-react";
 import AppIcon from "../../shared/components/AppIcon";
 import { ArrowRight } from "lucide-react";
+import { getBookingStatusTransitionRules } from "./bookingStatusRules";
 
 type ViewMode = "day" | "week" | "month" | "online_orders";
 
@@ -186,6 +188,13 @@ const STATUS_BADGE: Record<
     dot: "bg-amber-500",
   },
   "CHECKED-IN": {
+    label: "Đã check-in",
+    bg: "bg-cyan-50",
+    text: "text-cyan-700",
+    border: "border-cyan-300",
+    dot: "bg-cyan-500",
+  },
+  PLAYING: {
     label: "Đang chơi",
     bg: "bg-emerald-50",
     text: "text-emerald-700",
@@ -207,7 +216,7 @@ const STATUS_BADGE: Record<
     dot: "bg-rose-500",
   },
   "NO-SHOW": {
-    label: "Bỏ kèo (No-show)",
+    label: "Khách không đến (No-show)",
     bg: "bg-slate-100",
     text: "text-slate-600",
     border: "border-slate-300",
@@ -267,6 +276,61 @@ export default function CourtSchedulePage() {
     null,
   );
   const [updatingStatus, setUpdatingStatus] = useState<boolean>(false);
+  const [modalErrorMsg, setModalErrorMsg] = useState<string | null>(null);
+
+  // Đồng hồ thời gian thực để tự động mở khóa/khóa các nút Check-in / Đang chơi / Không đến
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowTick(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    setModalErrorMsg(null);
+  }, [activeBooking?.bookingId]);
+
+  const activeBookingRules = useMemo(() => {
+    if (!activeBooking) return null;
+    return getBookingStatusTransitionRules(
+      {
+        bookingDate: activeBooking.bookingDate,
+        startTime: activeBooking.startTime,
+        endTime: activeBooking.endTime,
+      },
+      new Date(nowTick),
+    );
+  }, [activeBooking, nowTick]);
+
+  const walkInStatusRules = useMemo(() => {
+    return getBookingStatusTransitionRules(
+      {
+        bookingDate: bookingForm.bookingDate,
+        startTime: bookingForm.startTime,
+        endTime: bookingForm.endTime,
+      },
+      new Date(nowTick),
+    );
+  }, [
+    bookingForm.bookingDate,
+    bookingForm.startTime,
+    bookingForm.endTime,
+    nowTick,
+  ]);
+
+  useEffect(() => {
+    if (bookingForm.status === "CHECKED-IN" && !walkInStatusRules.canCheckIn) {
+      setBookingForm((prev) => ({ ...prev, status: "CONFIRMED" }));
+    } else if (
+      bookingForm.status === "PLAYING" &&
+      !walkInStatusRules.canStartPlaying
+    ) {
+      setBookingForm((prev) => ({ ...prev, status: "CONFIRMED" }));
+    }
+  }, [
+    bookingForm.status,
+    walkInStatusRules.canCheckIn,
+    walkInStatusRules.canStartPlaying,
+  ]);
 
   // [S3-14] Danh sách đơn đặt Online có lọc, từ chối kèm lý do & thông báo Người chơi
   const [onlineOrders, setOnlineOrders] = useState<PlayerBookingItem[]>([]);
@@ -472,6 +536,7 @@ export default function CourtSchedulePage() {
       (b) =>
         b.status === "CONFIRMED" ||
         b.status === "CHECKED-IN" ||
+        b.status === "PLAYING" ||
         b.status === "COMPLETED",
     );
     const pendingCount = activeBookings.filter(
@@ -625,10 +690,13 @@ export default function CourtSchedulePage() {
     const id = targetId || activeBooking?.bookingId;
     if (!id) return;
     setUpdatingStatus(true);
+    setModalErrorMsg(null);
+    setErrorMsg(null);
     try {
       await updateBookingStatusApi(id, newStatus);
+      const statusLabel = STATUS_BADGE[newStatus]?.label || newStatus;
       showToast(
-        `Đã cập nhật trạng thái đơn #${id} thành ${newStatus} và gửi thông báo cho Người chơi!`,
+        `Đã cập nhật trạng thái đơn #${id} thành "${statusLabel}" và gửi thông báo cho Người chơi!`,
       );
       setActiveBooking(null);
       await loadSchedule();
@@ -637,9 +705,13 @@ export default function CourtSchedulePage() {
       }
     } catch (err: unknown) {
       const e = err as { response?: { data?: { message?: string } } };
-      setErrorMsg(
-        e.response?.data?.message || "Cập nhật trạng thái đơn thất bại.",
-      );
+      const msg =
+        e.response?.data?.message || "Cập nhật trạng thái đơn thất bại.";
+      if (!targetId && activeBooking) {
+        setModalErrorMsg(msg);
+      } else {
+        setErrorMsg(msg);
+      }
     } finally {
       setUpdatingStatus(false);
     }
@@ -778,11 +850,14 @@ export default function CourtSchedulePage() {
         (b) =>
           b.status === "PENDING" ||
           b.status === "CONFIRMED" ||
-          b.status === "CHECKED-IN",
+          b.status === "CHECKED-IN" ||
+          b.status === "PLAYING",
       ).length;
       const rev = dayBookings
         .filter((b) =>
-          ["CONFIRMED", "CHECKED-IN", "COMPLETED"].includes(b.status),
+          ["CONFIRMED", "CHECKED-IN", "PLAYING", "COMPLETED"].includes(
+            b.status,
+          ),
         )
         .reduce((s, b) => s + (b.totalPrice || 0), 0);
 
@@ -1063,8 +1138,10 @@ export default function CourtSchedulePage() {
             <option value="ALL">Mọi trạng thái đơn</option>
             <option value="CONFIRMED">Đã xác nhận</option>
             <option value="PENDING">Chờ xác nhận</option>
-            <option value="CHECKED-IN">Đang chơi (Checked-in)</option>
+            <option value="CHECKED-IN">Đã check-in</option>
+            <option value="PLAYING">Đang chơi</option>
             <option value="COMPLETED">Hoàn thành</option>
+            <option value="NO-SHOW">Khách không đến (No-show)</option>
             <option value="CANCELLED">Đã hủy</option>
           </select>
         </div>
@@ -1088,9 +1165,13 @@ export default function CourtSchedulePage() {
             <span className="w-3 h-3 rounded bg-amber-500 inline-block" />
             Chờ xác nhận
           </span>
+          <span className="flex items-center gap-1.5 text-cyan-700 font-medium">
+            <span className="w-3 h-3 rounded bg-cyan-500 inline-block" />
+            Đã check-in
+          </span>
           <span className="flex items-center gap-1.5 text-emerald-700 font-medium">
             <span className="w-3 h-3 rounded bg-emerald-500 inline-block" />
-            Đang chơi (Check-in)
+            Đang chơi
           </span>
           <span className="flex items-center gap-1.5 text-indigo-700 font-medium">
             <span className="w-3 h-3 rounded bg-indigo-500 inline-block" />
@@ -1731,6 +1812,14 @@ export default function CourtSchedulePage() {
                       const badge =
                         STATUS_BADGE[ord.status] || STATUS_BADGE.CONFIRMED;
                       const bDate = String(ord.booking_date || "").slice(0, 10);
+                      const orderRules = getBookingStatusTransitionRules(
+                        {
+                          bookingDate: bDate,
+                          startTime: ord.start_time,
+                          endTime: ord.end_time,
+                        },
+                        new Date(nowTick),
+                      );
                       return (
                         <tr
                           key={ord.booking_id}
@@ -1813,17 +1902,29 @@ export default function CourtSchedulePage() {
                                 <>
                                   <button
                                     type="button"
-                                    disabled={updatingStatus}
+                                    disabled={
+                                      updatingStatus || !orderRules.canCheckIn
+                                    }
+                                    title={
+                                      orderRules.checkInReason ||
+                                      "Chuyển sang trạng thái Đã check-in"
+                                    }
                                     onClick={() =>
                                       handleChangeBookingStatus(
                                         "CHECKED-IN",
                                         ord.booking_id,
                                       )
                                     }
-                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white text-[11px] font-semibold cursor-pointer"
                                   >
                                     <Check className="w-3 h-3" />
                                     Check-in
+                                    {!orderRules.canCheckIn &&
+                                      orderRules.checkInShortHint && (
+                                        <span className="text-[10px] opacity-80">
+                                          ({orderRules.checkInShortHint})
+                                        </span>
+                                      )}
                                   </button>
                                   <button
                                     type="button"
@@ -1848,9 +1949,66 @@ export default function CourtSchedulePage() {
                                   </button>
                                 </>
                               )}
-                              {["CONFIRMED", "CHECKED-IN"].includes(
+                              {["PENDING", "CONFIRMED", "CHECKED-IN"].includes(
                                 ord.status,
                               ) && (
+                                <button
+                                  type="button"
+                                  disabled={
+                                    updatingStatus ||
+                                    !orderRules.canStartPlaying
+                                  }
+                                  title={
+                                    orderRules.playingReason ||
+                                    "Chuyển sang trạng thái Đang chơi"
+                                  }
+                                  onClick={() =>
+                                    handleChangeBookingStatus(
+                                      "PLAYING",
+                                      ord.booking_id,
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white text-[11px] font-semibold cursor-pointer"
+                                >
+                                  <Play className="w-3 h-3" />
+                                  Đang chơi
+                                  {!orderRules.canStartPlaying &&
+                                    orderRules.playingShortHint && (
+                                      <span className="text-[10px] opacity-80">
+                                        ({orderRules.playingShortHint})
+                                      </span>
+                                    )}
+                                </button>
+                              )}
+                              {["PENDING", "CONFIRMED"].includes(
+                                ord.status,
+                              ) && (
+                                <button
+                                  type="button"
+                                  disabled={
+                                    updatingStatus || !orderRules.canMarkNoShow
+                                  }
+                                  title={
+                                    orderRules.noShowReason ||
+                                    "Đánh dấu Khách không đến (No-show)"
+                                  }
+                                  onClick={() =>
+                                    handleChangeBookingStatus(
+                                      "NO-SHOW",
+                                      ord.booking_id,
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed text-slate-700 text-[11px] font-semibold cursor-pointer"
+                                >
+                                  <AlertTriangle className="w-3 h-3" />
+                                  Không đến
+                                </button>
+                              )}
+                              {[
+                                "CONFIRMED",
+                                "CHECKED-IN",
+                                "PLAYING",
+                              ].includes(ord.status) && (
                                 <button
                                   type="button"
                                   disabled={updatingStatus}
@@ -1867,7 +2025,8 @@ export default function CourtSchedulePage() {
                                 </button>
                               )}
                               {ord.status !== "CANCELLED" &&
-                                ord.status !== "COMPLETED" && (
+                                ord.status !== "COMPLETED" &&
+                                ord.status !== "NO-SHOW" && (
                                   <button
                                     type="button"
                                     disabled={updatingStatus}
@@ -2087,11 +2246,35 @@ export default function CourtSchedulePage() {
                     className="w-full rounded-2xl border border-slate-300 px-3.5 py-2 text-sm focus:outline-none focus:border-blue-500"
                   >
                     <option value="CONFIRMED">Đã xác nhận (Giữ sân)</option>
-                    <option value="CHECKED-IN">
-                      Khách nhận sân ngay (Check-in)
+                    <option
+                      value="CHECKED-IN"
+                      disabled={!walkInStatusRules.canCheckIn}
+                    >
+                      Đã check-in (Check-in ngay)
+                      {!walkInStatusRules.canCheckIn &&
+                      walkInStatusRules.checkInShortHint
+                        ? ` — ${walkInStatusRules.checkInShortHint}`
+                        : ""}
+                    </option>
+                    <option
+                      value="PLAYING"
+                      disabled={!walkInStatusRules.canStartPlaying}
+                    >
+                      Đang chơi ngay
+                      {!walkInStatusRules.canStartPlaying &&
+                      walkInStatusRules.playingShortHint
+                        ? ` — ${walkInStatusRules.playingShortHint}`
+                        : ""}
                     </option>
                     <option value="PENDING">Chờ xác nhận</option>
                   </select>
+                  {(!walkInStatusRules.canCheckIn ||
+                    !walkInStatusRules.canStartPlaying) && (
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Check-in chỉ mở trước giờ chơi tối đa 30 phút; Đang chơi
+                      chỉ mở khi đang trong khung giờ đặt.
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -2209,13 +2392,19 @@ export default function CourtSchedulePage() {
               <p className="text-xs font-semibold text-slate-500 mb-2.5">
                 Thao tác chuyển trạng thái nhanh:
               </p>
+              {modalErrorMsg && (
+                <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{modalErrorMsg}</span>
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-2">
                 {activeBooking.status === "PENDING" && (
                   <button
                     type="button"
                     disabled={updatingStatus}
                     onClick={() => handleChangeBookingStatus("CONFIRMED")}
-                    className="inline-flex items-center gap-1.5 py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold cursor-pointer"
                   >
                     <Check className="w-4 h-4" />
                     Xác nhận giữ sân
@@ -2224,20 +2413,63 @@ export default function CourtSchedulePage() {
                 {["PENDING", "CONFIRMED"].includes(activeBooking.status) && (
                   <button
                     type="button"
-                    disabled={updatingStatus}
+                    disabled={
+                      updatingStatus || !activeBookingRules?.canCheckIn
+                    }
+                    title={
+                      activeBookingRules?.checkInReason ||
+                      "Chuyển sang trạng thái Đã check-in"
+                    }
                     onClick={() => handleChangeBookingStatus("CHECKED-IN")}
-                    className="inline-flex items-center gap-1.5 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
+                    className="inline-flex flex-col items-center justify-center gap-0.5 py-2 px-3 rounded-xl bg-cyan-600 hover:bg-cyan-700 disabled:bg-slate-100 disabled:text-slate-400 disabled:border disabled:border-slate-200 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
                   >
-                    <Check className="w-4 h-4" />
-                    Khách nhận sân (Check-in)
+                    <span className="inline-flex items-center gap-1.5">
+                      <Check className="w-4 h-4" />
+                      Khách check-in
+                    </span>
+                    {!activeBookingRules?.canCheckIn &&
+                      activeBookingRules?.checkInShortHint && (
+                        <span className="text-[10px] font-medium text-slate-400">
+                          ({activeBookingRules.checkInShortHint})
+                        </span>
+                      )}
                   </button>
                 )}
-                {["CONFIRMED", "CHECKED-IN"].includes(activeBooking.status) && (
+                {["PENDING", "CONFIRMED", "CHECKED-IN"].includes(
+                  activeBooking.status,
+                ) && (
+                  <button
+                    type="button"
+                    disabled={
+                      updatingStatus || !activeBookingRules?.canStartPlaying
+                    }
+                    title={
+                      activeBookingRules?.playingReason ||
+                      "Chuyển sang trạng thái Đang chơi"
+                    }
+                    onClick={() => handleChangeBookingStatus("PLAYING")}
+                    className="inline-flex flex-col items-center justify-center gap-0.5 py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-100 disabled:text-slate-400 disabled:border disabled:border-slate-200 disabled:cursor-not-allowed text-white text-xs font-semibold cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Play className="w-4 h-4" />
+                      Đang chơi
+                    </span>
+                    {!activeBookingRules?.canStartPlaying &&
+                      activeBookingRules?.playingShortHint && (
+                        <span className="text-[10px] font-medium text-slate-400">
+                          ({activeBookingRules.playingShortHint})
+                        </span>
+                      )}
+                  </button>
+                )}
+                {["CONFIRMED", "CHECKED-IN", "PLAYING"].includes(
+                  activeBooking.status,
+                ) && (
                   <button
                     type="button"
                     disabled={updatingStatus}
                     onClick={() => handleChangeBookingStatus("COMPLETED")}
-                    className="inline-flex items-center gap-1.5 py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
+                    className="inline-flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold cursor-pointer"
                   >
                     <Wallet className="w-4 h-4" />
                     Hoàn thành & Thu đủ tiền
@@ -2246,12 +2478,26 @@ export default function CourtSchedulePage() {
                 {["PENDING", "CONFIRMED"].includes(activeBooking.status) && (
                   <button
                     type="button"
-                    disabled={updatingStatus}
+                    disabled={
+                      updatingStatus || !activeBookingRules?.canMarkNoShow
+                    }
+                    title={
+                      activeBookingRules?.noShowReason ||
+                      "Đánh dấu Khách không đến (No-show)"
+                    }
                     onClick={() => handleChangeBookingStatus("NO-SHOW")}
-                    className="inline-flex items-center gap-1.5 py-2 px-3 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold cursor-pointer"
+                    className="inline-flex flex-col items-center justify-center gap-0.5 py-2 px-3 rounded-xl bg-slate-200 hover:bg-slate-300 disabled:bg-slate-100 disabled:text-slate-400 disabled:border disabled:border-slate-200 disabled:cursor-not-allowed text-slate-700 text-xs font-semibold cursor-pointer"
                   >
-                    <AlertTriangle className="w-4 h-4" />
-                    Khách không đến (No-show)
+                    <span className="inline-flex items-center gap-1.5">
+                      <AlertTriangle className="w-4 h-4" />
+                      Khách không đến
+                    </span>
+                    {!activeBookingRules?.canMarkNoShow &&
+                      activeBookingRules?.noShowShortHint && (
+                        <span className="text-[10px] font-medium text-slate-400">
+                          ({activeBookingRules.noShowShortHint})
+                        </span>
+                      )}
                   </button>
                 )}
                 {["PENDING", "CONFIRMED"].includes(activeBooking.status) && (
@@ -2279,7 +2525,8 @@ export default function CourtSchedulePage() {
                   </button>
                 )}
                 {activeBooking.status !== "CANCELLED" &&
-                  activeBooking.status !== "COMPLETED" && (
+                  activeBooking.status !== "COMPLETED" &&
+                  activeBooking.status !== "NO-SHOW" && (
                     <button
                       type="button"
                       disabled={updatingStatus}
@@ -2293,6 +2540,11 @@ export default function CourtSchedulePage() {
                     </button>
                   )}
               </div>
+              <p className="mt-2.5 text-[11px] text-slate-400 leading-relaxed">
+                Quy tắc thời gian thực: Check-in mở trước giờ chơi tối đa 30
+                phút • Đang chơi chỉ mở trong khung giờ đặt • Khách không đến
+                chỉ mở sau khi hết giờ đặt sân.
+              </p>
             </div>
           </div>
         </div>

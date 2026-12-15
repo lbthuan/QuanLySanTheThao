@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import {
   cancelMatch,
@@ -197,6 +197,10 @@ export default function MatchListPage({
   const [highlightedMatchId, setHighlightedMatchId] = useState<number | null>(
     null,
   );
+  const [fromBookingJoinMatchId, setFromBookingJoinMatchId] = useState<
+    number | null
+  >(null);
+  const joinActionBoxRef = useRef<HTMLDivElement | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const [actionMsg, setActionMsg] = useState<{
     type: "success" | "error";
@@ -431,17 +435,26 @@ export default function MatchListPage({
       }
 
       if (cancelled || !detail) return;
+      const isJoinHandoff = searchParams.get("action") === "join";
       handleSelectMatch(detail);
       setHighlightedMatchId(targetMatchId);
+      setFromBookingJoinMatchId(isJoinHandoff ? targetMatchId : null);
 
       window.setTimeout(() => {
         const el = document.getElementById(`match-card-${targetMatchId}`);
         el?.scrollIntoView({ behavior: "smooth", block: "center" });
-      }, 150);
+        if (isJoinHandoff) {
+          joinActionBoxRef.current?.scrollIntoView({
+            behavior: "smooth",
+            block: "center",
+          });
+        }
+      }, 200);
 
-      if (searchParams.has("matchId")) {
+      if (searchParams.has("matchId") || searchParams.has("action")) {
         const nextParams = new URLSearchParams(searchParams);
         nextParams.delete("matchId");
+        nextParams.delete("action");
         setSearchParams(nextParams, { replace: true });
       }
     }
@@ -692,12 +705,27 @@ export default function MatchListPage({
     setActionLoading(true);
     setActionMsg(null);
     try {
+      const isOpponentMode =
+        String(selectedMatch?.matchType || "").toUpperCase() ===
+        "FIND_OPPONENT";
+      const combinedNote = isOpponentMode
+        ? [
+            joinOpponentTeamName.trim()
+              ? `Đội đối thủ: ${joinOpponentTeamName.trim()}`
+              : "",
+            joinNote.trim(),
+          ]
+            .filter(Boolean)
+            .join(" — ")
+        : joinNote.trim();
+
       const res = await requestJoinMatchApi(matchId, {
-        note: joinNote.trim() || undefined,
+        note: combinedNote || undefined,
       });
       setActionMsg({ type: "success", text: res.message });
       showToast(res.message);
       setMyJoinRequest(res.data);
+      setFromBookingJoinMatchId(null);
       await loadMatches();
     } catch (err: unknown) {
       const msg =
@@ -2577,7 +2605,26 @@ export default function MatchListPage({
 
               {/* Form nhập thông tin Tham gia kèo khi kèo đang OPEN và user chưa tham gia */}
               {selectedMatch.status === "open" && !selectedMatch.isJoined && (
-                <div className="p-3.5 rounded-2xl bg-blue-50/60 border border-blue-200 space-y-2.5">
+                <div
+                  ref={joinActionBoxRef}
+                  className={`p-3.5 rounded-2xl border space-y-2.5 ${
+                    fromBookingJoinMatchId === selectedMatch.id
+                      ? "bg-amber-50/80 border-amber-300 ring-2 ring-amber-200/70"
+                      : "bg-blue-50/60 border-blue-200"
+                  }`}
+                >
+                  {fromBookingJoinMatchId === selectedMatch.id && (
+                    <div className="p-2.5 rounded-xl bg-white/90 border border-amber-200 text-[11px] font-semibold text-amber-900 flex items-center gap-2">
+                      <Swords
+                        className="h-4 w-4 text-amber-600 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Bạn vừa chọn nhận kèo từ mục <strong>Đặt sân trực tuyến</strong>. Hãy kiểm tra thông tin và bấm{" "}
+                        <strong>"Nhận kèo đối thủ &amp; Chốt sân"</strong> bên dưới để xác nhận!
+                      </span>
+                    </div>
+                  )}
                   <span className="flex items-center gap-1 text-xs font-extrabold text-blue-900">
                     {String(selectedMatch.matchType).toUpperCase() ===
                     "FIND_OPPONENT" ? (
@@ -2980,7 +3027,10 @@ export default function MatchListPage({
 
                   <button
                     type="button"
-                    onClick={() => setSelectedMatch(null)}
+                    onClick={() => {
+                      setSelectedMatch(null);
+                      setFromBookingJoinMatchId(null);
+                    }}
                     className="px-4 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold transition cursor-pointer"
                   >
                     Đóng

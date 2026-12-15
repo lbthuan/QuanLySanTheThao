@@ -5,9 +5,12 @@ import { getAllSportsApi } from '../sports/sport.api';
 import { formatCurrency } from '../../shared/utils/format';
 import { getCourtImage } from '../../shared/utils/media';
 import {
+  getCourtAvailabilityApi,
   getBookingQuoteApi,
+  type CourtAvailabilityResponse,
   type BookingQuoteResponse,
 } from '../booking/booking.api';
+import OpenOpponentMatchesSection from '../booking/OpenOpponentMatchesSection';
 import { useBookingCartStore } from '../../shared/stores/bookingCartStore';
 import { useAuthStore } from '../../shared/stores/authStore';
 import {
@@ -45,6 +48,7 @@ export default function CourtListPage() {
   const [bookingDate, setBookingDate] = useState(() => getLocalTodayIso());
   const [bookingStartTime, setBookingStartTime] = useState(() => getInitialBookingTimes(getLocalTodayIso()).startTime);
   const [bookingEndTime, setBookingEndTime] = useState(() => getInitialBookingTimes(getLocalTodayIso()).endTime);
+  const [courtAvailability, setCourtAvailability] = useState<CourtAvailabilityResponse | null>(null);
   const [bookingQuote, setBookingQuote] = useState<BookingQuoteResponse | null>(null);
 
   // Báo giá chỉ dùng khi khớp đúng sân/ngày/khung giờ đang chọn (tránh hiển thị giá của lần chọn trước)
@@ -135,11 +139,28 @@ export default function CourtListPage() {
   }
 
   useEffect(() => {
-    if (!bookingCourt || timeToMinutes(bookingEndTime) <= timeToMinutes(bookingStartTime)) {
+    if (!bookingCourt) {
+      setCourtAvailability(null);
       setBookingQuote(null);
       return;
     }
     let cancelled = false;
+
+    getCourtAvailabilityApi(bookingCourt.court_id, bookingDate)
+      .then((avail) => {
+        if (!cancelled) setCourtAvailability(avail);
+      })
+      .catch(() => {
+        if (!cancelled) setCourtAvailability(null);
+      });
+
+    if (timeToMinutes(bookingEndTime) <= timeToMinutes(bookingStartTime)) {
+      setBookingQuote(null);
+      return () => {
+        cancelled = true;
+      };
+    }
+
     getBookingQuoteApi({
       courtId: bookingCourt.court_id,
       bookingDate,
@@ -635,6 +656,67 @@ export default function CourtListPage() {
                   })}
                 </div>
               </div>
+
+              {/* Hiển thị khung giờ đã có người đặt & kèo đang tìm đối thủ */}
+              {courtAvailability &&
+                (courtAvailability.bookedSlots.length > 0 ||
+                  (courtAvailability.openOpponentMatches?.length || 0) > 0 ||
+                  courtAvailability.maintenanceSlots.length > 0) && (
+                  <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 text-xs space-y-1.5">
+                    {courtAvailability.bookedSlots.length > 0 && (
+                      <div>
+                        <span className="font-bold text-gray-700 block mb-1">
+                          <AppIcon icon={MapPin} /> Khung giờ đã có người đặt ({bookingDate}):
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {courtAvailability.bookedSlots.map((slot) => (
+                            <span
+                              key={slot.bookingId}
+                              className="px-2 py-0.5 rounded-lg bg-red-50 text-red-700 border border-red-200 font-semibold text-[11px]"
+                            >
+                              {slot.startTime} - {slot.endTime}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <OpenOpponentMatchesSection
+                      matches={courtAvailability.openOpponentMatches || []}
+                      bookingDate={bookingDate}
+                      selectedStartTime={bookingStartTime}
+                      selectedEndTime={bookingEndTime}
+                      currentUserId={user?.id}
+                      onSelectMatch={(match) => {
+                        setBookingCourt(null);
+                        const isHost = user && Number(user.id) === Number(match.hostId);
+                        navigate(
+                          isHost
+                            ? `/matches?matchId=${match.matchId}`
+                            : `/matches?matchId=${match.matchId}&action=join`
+                        );
+                      }}
+                    />
+
+                    {courtAvailability.maintenanceSlots.length > 0 && (
+                      <div>
+                        <span className="font-bold text-amber-800 block mb-1">
+                          <AppIcon icon={Wrench} /> Khung giờ khóa bảo trì ({bookingDate}):
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {courtAvailability.maintenanceSlots.map((m) => (
+                            <span
+                              key={m.maintenanceId}
+                              className="px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-300 font-semibold text-[11px]"
+                            >
+                              {m.startTime} - {m.endTime} ({m.reason})
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
               <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 text-xs space-y-1.5">
                 {activeQuote && activeQuote.durationMinutes > 0 && (

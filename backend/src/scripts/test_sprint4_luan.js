@@ -209,7 +209,7 @@ async function main() {
     let resultId = null;
 
     // --- S4-08 ---
-    await runCase('S4-08-1: Tạo 2 đội bóng mới (Đội A & Đội B) tự sinh mã mời và điểm khởi tạo 1000', async () => {
+    await runCase('S4-08-1: Tạo 2 đội bóng mới (Đội A & Đội B) với điểm khởi tạo 1000 và không lộ mã mời', async () => {
       const rA = await apiReq(baseUrl, 'POST', '/api/teams', {
         token: p1Token,
         body: { teamName: `QA Alpha FC ${Date.now()}`, sportId: 1, level: 'Khá', homeArea: 'Thủ Đức' },
@@ -218,7 +218,7 @@ async function main() {
       teamA = rA.json.data;
       cleanup.teamIds.push(teamA.teamId);
       assert.equal(teamA.points, 1000);
-      assert.ok(teamA.inviteCode && teamA.inviteCode.length >= 6);
+      assert.equal(teamA.inviteCode, undefined, 'Không còn trả về inviteCode trong API');
 
       const rB = await apiReq(baseUrl, 'POST', '/api/teams', {
         token: p2Token,
@@ -257,13 +257,99 @@ async function main() {
       assert.equal(memberP3.role, 'VICE_CAPTAIN');
     });
 
-    await runCase('S4-08-3: Tham gia đội bóng bằng mã mời (invite_code)', async () => {
-      const joinRes = await apiReq(baseUrl, 'POST', '/api/teams/join-by-code', {
+    await runCase('S4-08-3: Bỏ tham gia bằng mã mời & Xin vào đội bằng CV cá nhân -> Đội trưởng duyệt / từ chối', async () => {
+      // Endpoint join-by-code đã bị gỡ bỏ
+      const oldJoin = await apiReq(baseUrl, 'POST', '/api/teams/join-by-code', {
         token: p3Token,
-        body: { inviteCode: teamB.inviteCode },
+        body: { inviteCode: 'ANYCODE' },
       });
-      assert.equal(joinRes.status, 200);
-      assert.ok(joinRes.json.data.members.some((m) => m.userId === p3.user_id));
+      assert.equal(oldJoin.status, 404, 'Endpoint /api/teams/join-by-code phải bị gỡ bỏ');
+
+      // 1. p3 gửi CV xin vào Đội B
+      const apply1 = await apiReq(baseUrl, 'POST', `/api/teams/${teamB.teamId}/join-requests`, {
+        token: p3Token,
+        body: {
+          position: 'Tiền vệ trung tâm',
+          skillLevel: 'Khá',
+          preferredJerseyNumber: 8,
+          heightCm: 174,
+          weightKg: 66,
+          experience: '3 năm đá sân 7 phong trào tại Thủ Đức',
+          availability: 'Tối T3, T5, CN',
+          introduction: 'Rất mong được gia nhập đội để giao lưu và thi đấu thường xuyên!',
+        },
+      });
+      assert.equal(apply1.status, 201);
+      const reqId1 = apply1.json.data.requestId;
+      assert.equal(apply1.json.data.status, 'PENDING');
+
+      // 2. Chặn gửi trùng khi đang có CV PENDING
+      const dupApply = await apiReq(baseUrl, 'POST', `/api/teams/${teamB.teamId}/join-requests`, {
+        token: p3Token,
+        body: {
+          position: 'Tiền đạo',
+          skillLevel: 'Khá',
+          experience: '3 năm đá sân 7 phong trào',
+          introduction: 'Gửi trùng để test 409',
+        },
+      });
+      assert.equal(dupApply.status, 409);
+
+      // 3. Người không phải Đội trưởng (p1) không được duyệt CV (HTTP 403)
+      const nonCapApprove = await apiReq(
+        baseUrl,
+        'POST',
+        `/api/teams/${teamB.teamId}/join-requests/${reqId1}/respond`,
+        { token: p1Token, body: { action: 'APPROVE' } }
+      );
+      assert.equal(nonCapApprove.status, 403);
+
+      // 4. Đội trưởng (p2) xem danh sách CV và từ chối đơn đầu tiên
+      const capList = await apiReq(baseUrl, 'GET', '/api/teams/join-requests/manage?status=PENDING', {
+        token: p2Token,
+      });
+      assert.equal(capList.status, 200);
+      assert.ok(capList.json.data.some((r) => r.requestId === reqId1));
+
+      const rejRes = await apiReq(
+        baseUrl,
+        'POST',
+        `/api/teams/${teamB.teamId}/join-requests/${reqId1}/respond`,
+        { token: p2Token, body: { action: 'REJECT', responseNote: 'Đội đang cần bổ sung thêm vị trí hậu vệ.' } }
+      );
+      assert.equal(rejRes.status, 200);
+      assert.equal(rejRes.json.data.status, 'REJECTED');
+
+      // 5. p3 gửi lại CV cập nhật & Đội trưởng (p2) duyệt vào đội
+      const apply2 = await apiReq(baseUrl, 'POST', `/api/teams/${teamB.teamId}/join-requests`, {
+        token: p3Token,
+        body: {
+          position: 'Hậu vệ cánh',
+          skillLevel: 'Khá',
+          preferredJerseyNumber: 4,
+          experience: '4 năm chơi hậu vệ cánh và trung vệ sân 7',
+          availability: 'Mọi buổi tối trong tuần',
+          introduction: 'Tôi có thể đá tốt vị trí hậu vệ theo nhu cầu của đội!',
+        },
+      });
+      assert.equal(apply2.status, 201);
+      const reqId2 = apply2.json.data.requestId;
+
+      const approveRes = await apiReq(
+        baseUrl,
+        'POST',
+        `/api/teams/${teamB.teamId}/join-requests/${reqId2}/respond`,
+        { token: p2Token, body: { action: 'APPROVE', responseNote: 'Chào mừng bạn gia nhập đội!' } }
+      );
+      assert.equal(approveRes.status, 200);
+      assert.equal(approveRes.json.data.status, 'APPROVED');
+
+      const detailB = await apiReq(baseUrl, 'GET', `/api/teams/${teamB.teamId}`, { token: p2Token });
+      assert.equal(detailB.status, 200);
+      const joinedMember = detailB.json.data.members.find((m) => m.userId === p3.user_id);
+      assert.ok(joinedMember, 'p3 phải trở thành thành viên sau khi Đội trưởng duyệt CV');
+      assert.equal(joinedMember.position, 'Hậu vệ cánh');
+      assert.equal(joinedMember.jerseyNumber, 4);
     });
 
     // --- S4-11 + S4-09 + S4-10 ---
@@ -429,6 +515,7 @@ async function main() {
     }
     if (cleanup.teamIds.length > 0) {
       const ids = cleanup.teamIds.join(',');
+      await pool.request().query(`DELETE FROM team_join_requests WHERE team_id IN (${ids})`);
       await pool.request().query(`DELETE FROM team_invitations WHERE team_id IN (${ids})`);
       await pool.request().query(`DELETE FROM team_members WHERE team_id IN (${ids})`);
       await pool.request().query(`DELETE FROM teams WHERE team_id IN (${ids})`);

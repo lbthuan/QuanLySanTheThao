@@ -52,6 +52,7 @@ export interface ScheduleBooking {
     | 'PENDING'
     | 'CONFIRMED'
     | 'CHECKED-IN'
+    | 'PLAYING'
     | 'COMPLETED'
     | 'CANCELLED'
     | 'NO-SHOW'
@@ -108,6 +109,28 @@ export interface CreateMaintenancePayload {
 // SPRINT 3 INTERFACES: AVAILABILITY, QUOTE, SANDBOX PAYMENT, VIETQR & HISTORY
 // ============================================================================
 
+export interface OpenOpponentMatchSlot {
+  matchId: number;
+  bookingId: number | null;
+  title: string;
+  matchType: 'FIND_OPPONENT' | string;
+  status: string;
+  hostId: number;
+  hostName: string;
+  hostReputation: number;
+  teamName: string;
+  sportName: string;
+  level: string;
+  costSplitType: string;
+  totalCourtCost: number;
+  estimatedCostPerPerson: number;
+  currentPlayers: number;
+  maxPlayers: number;
+  bookingDate: string;
+  startTime: string;
+  endTime: string;
+}
+
 export interface CourtAvailabilityResponse {
   courtId: number;
   courtName: string;
@@ -122,10 +145,12 @@ export interface CourtAvailabilityResponse {
   prices: PriceRule[];
   bookedSlots: {
     bookingId: number;
+    matchId?: number | null;
     startTime: string;
     endTime: string;
     status: string;
   }[];
+  openOpponentMatches?: OpenOpponentMatchSlot[];
   maintenanceSlots: {
     maintenanceId: number;
     startTime: string;
@@ -273,6 +298,7 @@ export interface PlayerBookingItem {
     | 'PENDING'
     | 'CONFIRMED'
     | 'CHECKED-IN'
+    | 'PLAYING'
     | 'COMPLETED'
     | 'CANCELLED'
     | 'NO-SHOW'

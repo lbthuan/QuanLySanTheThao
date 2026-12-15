@@ -838,7 +838,7 @@ export async function getAffectedBookingsForCourt(courtId, ownerId, query = {}) 
     LEFT JOIN customers cust ON b.customer_id = cust.customer_id
     LEFT JOIN users u ON b.user_id = u.user_id
     WHERE b.court_id = @courtId
-      AND b.status IN ('PENDING', 'CONFIRMED', 'CHECKED-IN')
+      AND b.status IN ('PENDING', 'CONFIRMED', 'CHECKED-IN', 'PLAYING')
   `;
 
   if (query.date) {

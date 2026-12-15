@@ -13,10 +13,11 @@ import {
   updateBookingStatusApi,
   type ScheduleCourt,
 } from '../booking/booking.api';
+import { getBookingStatusTransitionRules } from '../booking/bookingStatusRules';
 import { useAuthStore } from '../../shared/stores/authStore';
 import { useNavigate } from 'react-router';
 import AppIcon from '../../shared/components/AppIcon';
-import { Activity, AlertTriangle, Banknote, Check, Circle, ClipboardList, CreditCard, Crown, Gem, Mail, Phone, RefreshCw, Star, Users, X } from 'lucide-react';
+import { Activity, AlertTriangle, Banknote, Check, Circle, ClipboardList, CreditCard, Crown, Gem, Mail, Phone, Play, RefreshCw, Star, Users, X } from 'lucide-react';
 
 type RolePerspective = 'OWNER' | 'STAFF';
 
@@ -82,9 +83,14 @@ const BOOKING_STATUS_BADGE: Record<
     text: 'text-blue-700',
   },
   'CHECKED-IN': {
-    label: 'Đang chơi (Checked-in)',
-    bg: 'bg-indigo-50',
-    text: 'text-indigo-700',
+    label: 'Đã check-in',
+    bg: 'bg-cyan-50',
+    text: 'text-cyan-700',
+  },
+  PLAYING: {
+    label: 'Đang chơi',
+    bg: 'bg-emerald-50',
+    text: 'text-emerald-700',
   },
   PENDING: {
     label: 'Chờ xác nhận',
@@ -97,7 +103,7 @@ const BOOKING_STATUS_BADGE: Record<
     text: 'text-rose-700',
   },
   'NO-SHOW': {
-    label: 'Bỏ kèo (No-show)',
+    label: 'Khách không đến (No-show)',
     bg: 'bg-slate-200',
     text: 'text-slate-700',
   },
@@ -226,6 +232,47 @@ export default function CustomerManagementPage() {
   const [submittingQuickBook, setSubmittingQuickBook] =
     useState<boolean>(false);
 
+  // Đồng hồ thời gian thực cho các nút Check-in / Đang chơi / Không đến
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowTick(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const quickBookStatusRules = useMemo(() => {
+    return getBookingStatusTransitionRules(
+      {
+        bookingDate: quickBookForm.bookingDate,
+        startTime: quickBookForm.startTime,
+        endTime: quickBookForm.endTime,
+      },
+      new Date(nowTick)
+    );
+  }, [
+    quickBookForm.bookingDate,
+    quickBookForm.startTime,
+    quickBookForm.endTime,
+    nowTick,
+  ]);
+
+  useEffect(() => {
+    if (
+      quickBookForm.status === 'CHECKED-IN' &&
+      !quickBookStatusRules.canCheckIn
+    ) {
+      setQuickBookForm((prev) => ({ ...prev, status: 'CONFIRMED' }));
+    } else if (
+      quickBookForm.status === 'PLAYING' &&
+      !quickBookStatusRules.canStartPlaying
+    ) {
+      setQuickBookForm((prev) => ({ ...prev, status: 'CONFIRMED' }));
+    }
+  }, [
+    quickBookForm.status,
+    quickBookStatusRules.canCheckIn,
+    quickBookStatusRules.canStartPlaying,
+  ]);
+
   async function loadCustomers() {
     setLoading(true);
     try {
@@ -311,10 +358,12 @@ export default function CustomerManagementPage() {
       await updateBookingStatusApi(bookingId, newStatus, paymentMethod);
       showToast(
         newStatus === 'CHECKED-IN'
-          ? `Đã Check-in nhận sân cho đơn #${bookingId}!`
-          : newStatus === 'COMPLETED'
-            ? `Đã thu tiền phần còn lại & hoàn tất đơn #${bookingId}!`
-            : `Đã cập nhật đơn #${bookingId} sang trạng thái ${newStatus}`
+          ? `Đã Check-in cho đơn #${bookingId}!`
+          : newStatus === 'PLAYING'
+            ? `Đã chuyển đơn #${bookingId} sang trạng thái Đang chơi!`
+            : newStatus === 'COMPLETED'
+              ? `Đã thu tiền phần còn lại & hoàn tất đơn #${bookingId}!`
+              : `Đã cập nhật đơn #${bookingId} sang trạng thái ${BOOKING_STATUS_BADGE[newStatus]?.label || newStatus}`
       );
       const [refreshedDetail] = await Promise.all([
         fetchCustomerHistoryApi(historyModal.customer.id),
@@ -1183,6 +1232,14 @@ export default function CustomerManagementPage() {
                                     (b.totalPrice || 0) - (b.paidAmount || 0)
                                   );
                           const isUpdating = statusUpdatingId === b.bookingId;
+                          const bookingRules = getBookingStatusTransitionRules(
+                            {
+                              bookingDate: String(b.bookingDate || '').slice(0, 10),
+                              startTime: b.startTime,
+                              endTime: b.endTime,
+                            },
+                            new Date(nowTick)
+                          );
 
                           return (
                             <tr
@@ -1253,20 +1310,63 @@ export default function CustomerManagementPage() {
                                   ) && (
                                     <button
                                       type="button"
-                                      disabled={isUpdating}
+                                      disabled={
+                                        isUpdating || !bookingRules.canCheckIn
+                                      }
+                                      title={
+                                        bookingRules.checkInReason ||
+                                        'Xác nhận khách đã check-in'
+                                      }
                                       onClick={() =>
                                         handleStaffUpdateBookingStatus(
                                           b.bookingId,
                                           'CHECKED-IN'
                                         )
                                       }
-                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer"
+                                      className="px-2.5 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white text-[11px] font-semibold cursor-pointer"
                                     >
                                       <AppIcon icon={Activity} /> Check-in
+                                      {!bookingRules.canCheckIn &&
+                                        bookingRules.checkInShortHint && (
+                                          <span className="ml-1 text-[10px] opacity-80">
+                                            ({bookingRules.checkInShortHint})
+                                          </span>
+                                        )}
                                     </button>
                                   )}
 
-                                  {['CONFIRMED', 'CHECKED-IN'].includes(
+                                  {['PENDING', 'CONFIRMED', 'CHECKED-IN'].includes(
+                                    b.status
+                                  ) && (
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        isUpdating ||
+                                        !bookingRules.canStartPlaying
+                                      }
+                                      title={
+                                        bookingRules.playingReason ||
+                                        'Chuyển sang trạng thái Đang chơi'
+                                      }
+                                      onClick={() =>
+                                        handleStaffUpdateBookingStatus(
+                                          b.bookingId,
+                                          'PLAYING'
+                                        )
+                                      }
+                                      className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white text-[11px] font-semibold cursor-pointer"
+                                    >
+                                      <AppIcon icon={Play} /> Đang chơi
+                                      {!bookingRules.canStartPlaying &&
+                                        bookingRules.playingShortHint && (
+                                          <span className="ml-1 text-[10px] opacity-80">
+                                            ({bookingRules.playingShortHint})
+                                          </span>
+                                        )}
+                                    </button>
+                                  )}
+
+                                  {['CONFIRMED', 'CHECKED-IN', 'PLAYING'].includes(
                                     b.status
                                   ) && (
                                     <button
@@ -1290,17 +1390,28 @@ export default function CustomerManagementPage() {
                                   ) && (
                                     <button
                                       type="button"
-                                      disabled={isUpdating}
+                                      disabled={
+                                        isUpdating || !bookingRules.canMarkNoShow
+                                      }
+                                      title={
+                                        bookingRules.noShowReason ||
+                                        'Khách không đến nhận sân (No-show)'
+                                      }
                                       onClick={() =>
                                         handleStaffUpdateBookingStatus(
                                           b.bookingId,
                                           'NO-SHOW'
                                         )
                                       }
-                                      className="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-[11px] font-semibold cursor-pointer"
-                                      title="Khách không đến nhận sân"
+                                      className="px-2 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed text-slate-700 text-[11px] font-semibold cursor-pointer"
                                     >
-                                      Bỏ kèo
+                                      Không đến
+                                      {!bookingRules.canMarkNoShow &&
+                                        bookingRules.noShowShortHint && (
+                                          <span className="ml-1 text-[10px] opacity-80">
+                                            ({bookingRules.noShowShortHint})
+                                          </span>
+                                        )}
                                     </button>
                                   )}
 
@@ -1479,7 +1590,26 @@ export default function CustomerManagementPage() {
                     className="w-full rounded-2xl border border-slate-300 px-3 py-2 text-sm"
                   >
                     <option value="CONFIRMED">Giữ sân (Đã xác nhận)</option>
-                    <option value="CHECKED-IN">Nhận sân ngay (Check-in)</option>
+                    <option
+                      value="CHECKED-IN"
+                      disabled={!quickBookStatusRules.canCheckIn}
+                    >
+                      Đã check-in (Check-in ngay)
+                      {!quickBookStatusRules.canCheckIn &&
+                      quickBookStatusRules.checkInShortHint
+                        ? ` — ${quickBookStatusRules.checkInShortHint}`
+                        : ''}
+                    </option>
+                    <option
+                      value="PLAYING"
+                      disabled={!quickBookStatusRules.canStartPlaying}
+                    >
+                      Đang chơi ngay
+                      {!quickBookStatusRules.canStartPlaying &&
+                      quickBookStatusRules.playingShortHint
+                        ? ` — ${quickBookStatusRules.playingShortHint}`
+                        : ''}
+                    </option>
                   </select>
                 </div>
               </div>

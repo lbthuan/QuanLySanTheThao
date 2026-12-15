@@ -564,10 +564,10 @@ export async function getUserById(userId) {
       .query(`
         SELECT
           COUNT(CASE WHEN status <> 'CANCELLED' THEN 1 END) AS total_bookings,
-          COUNT(CASE WHEN status IN ('PENDING', 'CONFIRMED', 'CHECKED-IN') AND booking_date >= CAST(GETDATE() AS DATE) THEN 1 END) AS upcoming_bookings,
+          COUNT(CASE WHEN status IN ('PENDING', 'CONFIRMED', 'CHECKED-IN', 'PLAYING') AND booking_date >= CAST(GETDATE() AS DATE) THEN 1 END) AS upcoming_bookings,
           COUNT(CASE WHEN status = 'COMPLETED' THEN 1 END) AS completed_bookings,
           COUNT(CASE WHEN status = 'CANCELLED' THEN 1 END) AS cancelled_bookings,
-          ISNULL(SUM(CASE WHEN status IN ('CONFIRMED', 'CHECKED-IN', 'COMPLETED') THEN total_price ELSE 0 END), 0) AS total_spent
+          ISNULL(SUM(CASE WHEN status IN ('CONFIRMED', 'CHECKED-IN', 'PLAYING', 'COMPLETED') THEN total_price ELSE 0 END), 0) AS total_spent
         FROM bookings
         WHERE user_id = @uid
       `);

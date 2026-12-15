@@ -150,7 +150,7 @@ export default function OwnerSettingsReconciliationPage() {
       amount: item.outstandingBalance,
       paymentMethod: 'CASH',
       note: `Thu phần còn lại đơn ${item.bookingCode} tại quầy`,
-      markCompleted: item.bookingStatus === 'CHECKED-IN',
+      markCompleted: ['CHECKED-IN', 'PLAYING'].includes(item.bookingStatus),
     });
   }
 

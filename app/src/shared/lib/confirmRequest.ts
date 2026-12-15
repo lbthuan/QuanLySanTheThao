@@ -128,6 +128,22 @@ const ACTION_RULES: ActionRule[] = [
   },
   { test: /^\/matches$/, title: 'Xác nhận đăng kèo?' },
   {
+    test: /^\/teams\/\d+\/join-requests\/\d+\/respond$/,
+    title: 'Xác nhận xét duyệt CV xin vào đội?',
+    description: 'Kết quả duyệt / từ chối sẽ được gửi thông báo ngay tới người nộp CV.',
+  },
+  {
+    test: /^\/teams\/\d+\/join-requests\/\d+$/,
+    title: 'Xác nhận hủy đơn xin gia nhập đội?',
+    description: 'Đơn xin gia nhập của bạn sẽ được thu hồi khỏi danh sách chờ duyệt.',
+    danger: true,
+  },
+  {
+    test: /^\/teams\/\d+\/join-requests$/,
+    title: 'Xác nhận gửi CV xin gia nhập đội?',
+    description: 'CV cá nhân của bạn sẽ được gửi tới Đội trưởng để xem xét duyệt.',
+  },
+  {
     test: /^\/facilities\/courts\/\d+\/prices$/,
     title: 'Xác nhận cập nhật bảng giá sân?',
   },

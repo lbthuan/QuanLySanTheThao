@@ -16,7 +16,7 @@ export async function getAllCourts(filters = {}) {
       f.address AS facility_address,
       f.phone AS facility_phone,
       s.sport_name,
-      (SELECT MIN(cp.price) FROM court_prices cp WHERE cp.court_id = c.court_id) AS price_per_hour,
+      (SELECT MIN(cp.price) FROM court_prices cp WHERE cp.court_id = c.court_id) AS cp_min_price,
       (SELECT MAX(cp.price) FROM court_prices cp WHERE cp.court_id = c.court_id) AS max_price_per_hour
     FROM courts c
     LEFT JOIN facilities f ON c.facility_id = f.facility_id
@@ -52,7 +52,11 @@ export async function getAllCourts(filters = {}) {
 
   query += ' ORDER BY c.facility_id ASC, c.court_id ASC';
   const result = await request.query(query);
-  return result.recordset;
+  return result.recordset.map(({ cp_min_price, ...row }) => ({
+    ...row,
+    price_per_hour: Number(cp_min_price ?? row.price_per_hour ?? 0),
+    max_price_per_hour: row.max_price_per_hour != null ? Number(row.max_price_per_hour) : null,
+  }));
 }
 
 /**
@@ -70,14 +74,21 @@ export async function getCourtById(courtId) {
         f.address AS facility_address,
         f.phone AS facility_phone,
         s.sport_name,
-        (SELECT MIN(cp.price) FROM court_prices cp WHERE cp.court_id = c.court_id) AS price_per_hour,
+        (SELECT MIN(cp.price) FROM court_prices cp WHERE cp.court_id = c.court_id) AS cp_min_price,
         (SELECT MAX(cp.price) FROM court_prices cp WHERE cp.court_id = c.court_id) AS max_price_per_hour
       FROM courts c
       LEFT JOIN facilities f ON c.facility_id = f.facility_id
       LEFT JOIN sports s ON c.sport_id = s.sport_id
       WHERE c.court_id = @id
     `);
-  return result.recordset[0] || null;
+  const row = result.recordset[0];
+  if (!row) return null;
+  const { cp_min_price, ...rest } = row;
+  return {
+    ...rest,
+    price_per_hour: Number(cp_min_price ?? rest.price_per_hour ?? 0),
+    max_price_per_hour: rest.max_price_per_hour != null ? Number(rest.max_price_per_hour) : null,
+  };
 }
 
 /**

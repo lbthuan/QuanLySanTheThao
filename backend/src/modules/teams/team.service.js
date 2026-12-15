@@ -11,6 +11,78 @@ import {
   compareLeaderboardTeams,
   getTeamTier,
 } from './ranking.engine.js';
+import { runTeamJoinRequestMigration } from '../../scripts/migrate_team_join_requests.js';
+
+let joinRequestsSchemaPromise = null;
+
+async function ensureJoinRequestsSchema(pool) {
+  if (!joinRequestsSchemaPromise) {
+    joinRequestsSchemaPromise = runTeamJoinRequestMigration(pool).catch((err) => {
+      joinRequestsSchemaPromise = null;
+      throw err;
+    });
+  }
+  await joinRequestsSchemaPromise;
+}
+
+function decodeOriginalFilename(raw) {
+  if (!raw) return null;
+  try {
+    const decoded = Buffer.from(raw, 'latin1').toString('utf8');
+    return decoded.includes('\uFFFD') ? raw : decoded;
+  } catch {
+    return raw;
+  }
+}
+
+function mapJoinRequestRow(row) {
+  if (!row) return null;
+  const dobRaw = row.applicant_date_of_birth || row.applicant_dob || null;
+  let dobStr = null;
+  if (dobRaw) {
+    dobStr = formatDateShort(dobRaw);
+  }
+  return {
+    requestId: Number(row.request_id),
+    teamId: Number(row.team_id),
+    teamName: row.team_name || '',
+    sportId: row.sport_id != null ? Number(row.sport_id) : null,
+    sportName: row.sport_name || 'Thể thao',
+    teamLevel: row.team_level || 'Phong trào',
+    teamHomeArea: row.team_home_area || '',
+    captainId: row.captain_id != null ? Number(row.captain_id) : null,
+    captainName: row.captain_name || '',
+    userId: Number(row.user_id),
+    applicantName: row.full_name || row.applicant_full_name || 'Người chơi',
+    applicantEmail: row.applicant_email || '',
+    applicantPhone: row.contact_phone || row.applicant_phone || '',
+    applicantAvatar: row.applicant_avatar || null,
+    applicantReputation: Number(row.applicant_reputation ?? 5.0),
+    applicantGender: row.applicant_gender || '',
+    applicantDob: dobStr,
+    applicantAddress: row.applicant_address || '',
+    applicantBio: row.applicant_bio || '',
+    position: row.position || '',
+    skillLevel: row.skill_level || 'Phong trào',
+    preferredJerseyNumber:
+      row.preferred_jersey_number != null ? Number(row.preferred_jersey_number) : null,
+    heightCm: row.height_cm != null ? Number(row.height_cm) : null,
+    weightKg: row.weight_kg != null ? Number(row.weight_kg) : null,
+    experience: row.experience || '',
+    availability: row.availability || '',
+    achievements: row.achievements || '',
+    introduction: row.introduction || '',
+    cvFileUrl: row.cv_file_url || null,
+    cvFileName: row.cv_file_name || null,
+    status: String(row.status || 'PENDING').toUpperCase(),
+    responseNote: row.response_note || '',
+    respondedBy: row.responded_by != null ? Number(row.responded_by) : null,
+    respondedByName: row.responded_by_name || null,
+    respondedAt: row.responded_at || null,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at || row.created_at,
+  };
+}
 
 /**
  * ============================================================================
@@ -105,6 +177,7 @@ async function getTeamMemberUserIds(pool, teamId) {
 
 export async function listTeams(filters = {}, currentUser = null) {
   const pool = await getPool();
+  await ensureJoinRequestsSchema(pool);
   const req = pool.request();
   const conditions = ["ISNULL(t.status, 'ACTIVE') = 'ACTIVE'"];
 
@@ -118,7 +191,9 @@ export async function listTeams(filters = {}, currentUser = null) {
   }
   if (filters.search && String(filters.search).trim()) {
     req.input('search', sql.NVarChar(150), `%${String(filters.search).trim()}%`);
-    conditions.push('(t.team_name LIKE @search OR t.invite_code LIKE @search OR ISNULL(t.home_area, N\'\') LIKE @search)');
+    conditions.push(
+      "(t.team_name LIKE @search OR ISNULL(t.home_area, N'') LIKE @search OR ISNULL(u.full_name, N'') LIKE @search)"
+    );
   }
   if (String(filters.mine).toLowerCase() === 'true' && currentUser?.id) {
     req.input('myUserId', sql.Int, Number(currentUser.id));
@@ -140,14 +215,17 @@ export async function listTeams(filters = {}, currentUser = null) {
       ISNULL(t.draws, 0) AS draws,
       ISNULL(t.losses, 0) AS losses,
       ISNULL(t.win_streak, 0) AS win_streak,
-      t.invite_code, t.description, t.home_area, t.logo_url,
+      t.description, t.home_area, t.logo_url,
       ISNULL(t.max_members, 20) AS max_members,
       t.created_at,
       s.sport_name,
       u.full_name AS captain_name,
       u.avatar_url AS captain_avatar,
       (SELECT COUNT(*) FROM team_members tm WHERE tm.team_id = t.team_id) AS member_count,
-      (SELECT TOP 1 tm3.role FROM team_members tm3 WHERE tm3.team_id = t.team_id AND tm3.user_id = @viewerId) AS my_role
+      (SELECT TOP 1 tm3.role FROM team_members tm3 WHERE tm3.team_id = t.team_id AND tm3.user_id = @viewerId) AS my_role,
+      (SELECT TOP 1 jr.request_id FROM team_join_requests jr WHERE jr.team_id = t.team_id AND jr.user_id = @viewerId AND jr.status = 'PENDING' ORDER BY jr.created_at DESC) AS my_pending_request_id,
+      (SELECT TOP 1 jr2.status FROM team_join_requests jr2 WHERE jr2.team_id = t.team_id AND jr2.user_id = @viewerId AND jr2.status <> 'CANCELLED' ORDER BY CASE WHEN jr2.status = 'PENDING' THEN 0 ELSE 1 END, jr2.created_at DESC) AS my_join_request_status,
+      (SELECT COUNT(*) FROM team_join_requests jr3 WHERE jr3.team_id = t.team_id AND jr3.status = 'PENDING') AS pending_join_request_count
     FROM teams t
     LEFT JOIN sports s ON t.sport_id = s.sport_id
     LEFT JOIN users u ON t.captain_id = u.user_id
@@ -159,6 +237,8 @@ export async function listTeams(filters = {}, currentUser = null) {
     const matchesPlayed = Number(t.matches_played || 0);
     const wins = Number(t.wins || 0);
     const points = Number(t.points || 1000);
+    const myRole = t.my_role || (Number(t.captain_id) === userIdForRole ? 'CAPTAIN' : null);
+    const isCaptain = myRole === 'CAPTAIN';
     return {
       teamId: t.team_id,
       teamName: t.team_name,
@@ -177,14 +257,16 @@ export async function listTeams(filters = {}, currentUser = null) {
       winStreak: Number(t.win_streak || 0),
       winRate: matchesPlayed > 0 ? Math.round((wins / matchesPlayed) * 100) : 0,
       tier: getTeamTier(points),
-      inviteCode: t.invite_code,
       description: t.description || '',
       homeArea: t.home_area || '',
       logoUrl: t.logo_url || null,
       maxMembers: Number(t.max_members || 20),
       memberCount: Number(t.member_count || 1),
-      myRole: t.my_role || (Number(t.captain_id) === userIdForRole ? 'CAPTAIN' : null),
+      myRole,
       isMember: Boolean(t.my_role) || Number(t.captain_id) === userIdForRole,
+      myJoinRequestId: t.my_pending_request_id != null ? Number(t.my_pending_request_id) : null,
+      myJoinRequestStatus: t.my_join_request_status || null,
+      pendingJoinRequestCount: isCaptain ? Number(t.pending_join_request_count || 0) : 0,
       createdAt: t.created_at,
     };
   });
@@ -197,6 +279,7 @@ export async function getTeamDetail(teamId, currentUser = null) {
   }
 
   const pool = await getPool();
+  await ensureJoinRequestsSchema(pool);
   const viewerId = currentUser?.id ? Number(currentUser.id) : 0;
 
   const teamRes = await pool
@@ -257,9 +340,69 @@ export async function getTeamDetail(teamId, currentUser = null) {
       ORDER BY h.created_at DESC, h.history_id DESC
     `);
 
+  const myRole = t.my_role || (Number(t.captain_id) === viewerId ? 'CAPTAIN' : null);
+  const isMember = Boolean(t.my_role) || Number(t.captain_id) === viewerId;
+  const isCaptain = myRole === 'CAPTAIN';
+
+  let joinRequests = [];
+  if (isCaptain) {
+    const jrRes = await pool
+      .request()
+      .input('teamId', sql.Int, cleanId)
+      .query(`
+        SELECT r.*,
+               t.team_name, t.sport_id, t.level AS team_level, t.home_area AS team_home_area, t.captain_id,
+               s.sport_name,
+               cap.full_name AS captain_name,
+               u.full_name AS applicant_full_name, u.email AS applicant_email, u.phone AS applicant_phone,
+               u.avatar_url AS applicant_avatar, ISNULL(u.reputation_score, 5.0) AS applicant_reputation,
+               u.gender AS applicant_gender, u.dob AS applicant_dob, u.date_of_birth AS applicant_date_of_birth,
+               u.address AS applicant_address, u.bio AS applicant_bio,
+               resp.full_name AS responded_by_name
+        FROM team_join_requests r
+        JOIN teams t ON r.team_id = t.team_id
+        LEFT JOIN sports s ON t.sport_id = s.sport_id
+        LEFT JOIN users cap ON t.captain_id = cap.user_id
+        JOIN users u ON r.user_id = u.user_id
+        LEFT JOIN users resp ON r.responded_by = resp.user_id
+        WHERE r.team_id = @teamId AND r.status <> 'CANCELLED'
+        ORDER BY CASE WHEN r.status = 'PENDING' THEN 0 ELSE 1 END, r.created_at DESC
+      `);
+    joinRequests = jrRes.recordset.map(mapJoinRequestRow);
+  }
+
+  let myJoinRequest = null;
+  if (viewerId > 0 && !isMember) {
+    const myJrRes = await pool
+      .request()
+      .input('teamId', sql.Int, cleanId)
+      .input('userId', sql.Int, viewerId)
+      .query(`
+        SELECT TOP 1 r.*,
+               t.team_name, t.sport_id, t.level AS team_level, t.home_area AS team_home_area, t.captain_id,
+               s.sport_name,
+               cap.full_name AS captain_name,
+               u.full_name AS applicant_full_name, u.email AS applicant_email, u.phone AS applicant_phone,
+               u.avatar_url AS applicant_avatar, ISNULL(u.reputation_score, 5.0) AS applicant_reputation,
+               u.gender AS applicant_gender, u.dob AS applicant_dob, u.date_of_birth AS applicant_date_of_birth,
+               u.address AS applicant_address, u.bio AS applicant_bio,
+               resp.full_name AS responded_by_name
+        FROM team_join_requests r
+        JOIN teams t ON r.team_id = t.team_id
+        LEFT JOIN sports s ON t.sport_id = s.sport_id
+        LEFT JOIN users cap ON t.captain_id = cap.user_id
+        JOIN users u ON r.user_id = u.user_id
+        LEFT JOIN users resp ON r.responded_by = resp.user_id
+        WHERE r.team_id = @teamId AND r.user_id = @userId AND r.status <> 'CANCELLED'
+        ORDER BY CASE WHEN r.status = 'PENDING' THEN 0 ELSE 1 END, r.created_at DESC
+      `);
+    myJoinRequest = myJrRes.recordset[0] ? mapJoinRequestRow(myJrRes.recordset[0]) : null;
+  }
+
   const matchesPlayed = Number(t.matches_played || 0);
   const wins = Number(t.wins || 0);
   const points = Number(t.points || 1000);
+  const pendingJoinRequestCount = joinRequests.filter((r) => r.status === 'PENDING').length;
 
   return {
     teamId: t.team_id,
@@ -278,14 +421,18 @@ export async function getTeamDetail(teamId, currentUser = null) {
     winStreak: Number(t.win_streak || 0),
     winRate: matchesPlayed > 0 ? Math.round((wins / matchesPlayed) * 100) : 0,
     tier: getTeamTier(points),
-    inviteCode: t.invite_code,
     description: t.description || '',
     homeArea: t.home_area || '',
     logoUrl: t.logo_url || null,
     maxMembers: Number(t.max_members || 20),
     memberCount: membersRes.recordset.length,
-    myRole: t.my_role || (Number(t.captain_id) === viewerId ? 'CAPTAIN' : null),
-    isMember: Boolean(t.my_role) || Number(t.captain_id) === viewerId,
+    myRole,
+    isMember,
+    myJoinRequestId: myJoinRequest?.status === 'PENDING' ? myJoinRequest.requestId : null,
+    myJoinRequestStatus: myJoinRequest?.status || null,
+    myJoinRequest,
+    pendingJoinRequestCount,
+    joinRequests,
     createdAt: t.created_at,
     members: membersRes.recordset.map((m) => ({
       memberId: m.member_id,
@@ -456,71 +603,474 @@ export async function updateTeam(teamId, data = {}, actorUser) {
   return getTeamDetail(teamId, actorUser);
 }
 
-export async function joinTeamByInviteCode(inviteCode, actorUser) {
-  const cleanCode = String(inviteCode || '').trim().toUpperCase();
-  if (!cleanCode) {
-    throw new AppError('Vui lòng nhập mã mời đội bóng.', 400);
+// ============================================================================
+// XIN GIA NHẬP ĐỘI BÓNG BẰNG CV CÁ NHÂN & ĐỘI TRƯỞNG DUYỆT / TỪ CHỐI
+// ============================================================================
+
+function parseOptionalInt(val, min, max, label) {
+  if (val === undefined || val === null || String(val).trim() === '') return null;
+  const num = Number(val);
+  if (!Number.isInteger(num) || num < min || num > max) {
+    throw new AppError(`${label} phải là số nguyên từ ${min} đến ${max}.`, 400);
+  }
+  return num;
+}
+
+export async function submitTeamJoinRequest(teamId, data = {}, file = null, actorUser) {
+  const cleanTeamId = Number(teamId);
+  if (!cleanTeamId || Number.isNaN(cleanTeamId)) {
+    throw new AppError('Mã đội bóng không hợp lệ.', 400);
   }
 
+  const position = String(data.position || '').trim();
+  const skillLevel = String(data.skillLevel || 'Phong trào').trim().slice(0, 50);
+  const experience = String(data.experience || '').trim();
+  const introduction = String(data.introduction || '').trim();
+  const availability = String(data.availability || '').trim().slice(0, 300);
+  const achievements = String(data.achievements || '').trim().slice(0, 500);
+  const contactPhoneInput = String(data.contactPhone || '').trim().slice(0, 30);
+
+  if (position.length < 2 || position.length > 100) {
+    throw new AppError('Vui lòng nhập vị trí thi đấu / sở trường (2 - 100 ký tự).', 400);
+  }
+  if (experience.length < 5 || experience.length > 1000) {
+    throw new AppError('Vui lòng mô tả kinh nghiệm thi đấu (tối thiểu 5 ký tự).', 400);
+  }
+  if (introduction.length < 5 || introduction.length > 1000) {
+    throw new AppError('Vui lòng nhập lời giới thiệu bản thân / lý do xin vào đội (tối thiểu 5 ký tự).', 400);
+  }
+
+  const preferredJerseyNumber = parseOptionalInt(data.preferredJerseyNumber, 1, 99, 'Số áo mong muốn');
+  const heightCm = parseOptionalInt(data.heightCm, 100, 250, 'Chiều cao (cm)');
+  const weightKg = parseOptionalInt(data.weightKg, 30, 200, 'Cân nặng (kg)');
+
   const pool = await getPool();
+  await ensureJoinRequestsSchema(pool);
+
   const teamRes = await pool
     .request()
-    .input('code', sql.VarChar(20), cleanCode)
+    .input('teamId', sql.Int, cleanTeamId)
     .query(`
-      SELECT team_id, team_name, captain_id, ISNULL(max_members, 20) AS max_members,
-             (SELECT COUNT(*) FROM team_members WHERE team_id = teams.team_id) AS member_count
-      FROM teams
-      WHERE UPPER(invite_code) = @code AND ISNULL(status, 'ACTIVE') = 'ACTIVE'
+      SELECT t.team_id, t.team_name, t.captain_id, t.sport_id, t.level, t.home_area,
+             ISNULL(t.max_members, 20) AS max_members,
+             (SELECT COUNT(*) FROM team_members WHERE team_id = t.team_id) AS member_count
+      FROM teams t
+      WHERE t.team_id = @teamId AND ISNULL(t.status, 'ACTIVE') = 'ACTIVE'
     `);
 
   const team = teamRes.recordset[0];
   if (!team) {
-    throw new AppError(`Không tìm thấy đội bóng nào với mã mời "${cleanCode}".`, 404);
+    throw new AppError('Không tìm thấy đội bóng.', 404);
   }
 
-  const alreadyRes = await pool
-    .request()
-    .input('teamId', sql.Int, team.team_id)
-    .input('userId', sql.Int, Number(actorUser.id))
-    .query('SELECT member_id FROM team_members WHERE team_id = @teamId AND user_id = @userId');
+  const userId = Number(actorUser.id);
+  if (Number(team.captain_id) === userId) {
+    throw new AppError('Bạn là Đội trưởng của đội bóng này rồi.', 409);
+  }
 
-  if (alreadyRes.recordset.length > 0) {
+  const memberCheck = await pool
+    .request()
+    .input('teamId', sql.Int, cleanTeamId)
+    .input('userId', sql.Int, userId)
+    .query('SELECT member_id FROM team_members WHERE team_id = @teamId AND user_id = @userId');
+  if (memberCheck.recordset.length > 0) {
     throw new AppError(`Bạn đã là thành viên của đội "${team.team_name}" rồi.`, 409);
   }
 
   if (Number(team.member_count) >= Number(team.max_members)) {
-    throw new AppError(`Đội "${team.team_name}" đã đủ số lượng thành viên tối đa (${team.max_members}).`, 400);
+    throw new AppError(
+      `Đội "${team.team_name}" đã đủ số lượng thành viên tối đa (${team.max_members}).`,
+      400
+    );
   }
 
-  await pool
+  const pendingCheck = await pool
     .request()
-    .input('teamId', sql.Int, team.team_id)
-    .input('userId', sql.Int, Number(actorUser.id))
+    .input('teamId', sql.Int, cleanTeamId)
+    .input('userId', sql.Int, userId)
     .query(`
-      INSERT INTO team_members (team_id, user_id, role, joined_at)
-      VALUES (@teamId, @userId, 'MEMBER', GETDATE())
+      SELECT request_id FROM team_join_requests
+      WHERE team_id = @teamId AND user_id = @userId AND status = 'PENDING'
+    `);
+  if (pendingCheck.recordset.length > 0) {
+    throw new AppError(
+      `Bạn đã gửi CV xin gia nhập đội "${team.team_name}" và đang chờ Đội trưởng xét duyệt.`,
+      409
+    );
+  }
+
+  const userRes = await pool
+    .request()
+    .input('userId', sql.Int, userId)
+    .query('SELECT full_name, phone, email FROM users WHERE user_id = @userId');
+  const applicant = userRes.recordset[0] || {};
+  const applicantName = String(data.fullName || applicant.full_name || actorUser.fullName || 'Người chơi')
+    .trim()
+    .slice(0, 120);
+  const finalPhone = contactPhoneInput || applicant.phone || null;
+
+  const cvFileUrl = file ? `/uploads/team-cvs/${file.filename}` : null;
+  const cvFileName = file ? decodeOriginalFilename(file.originalname)?.slice(0, 255) : null;
+
+  const ins = await pool
+    .request()
+    .input('teamId', sql.Int, cleanTeamId)
+    .input('userId', sql.Int, userId)
+    .input('fullName', sql.NVarChar(120), applicantName)
+    .input('contactPhone', sql.VarChar(30), finalPhone)
+    .input('position', sql.NVarChar(100), position)
+    .input('skillLevel', sql.NVarChar(50), skillLevel || 'Phong trào')
+    .input('preferredJerseyNumber', sql.Int, preferredJerseyNumber)
+    .input('heightCm', sql.Int, heightCm)
+    .input('weightKg', sql.Int, weightKg)
+    .input('experience', sql.NVarChar(1000), experience)
+    .input('availability', sql.NVarChar(300), availability || null)
+    .input('achievements', sql.NVarChar(500), achievements || null)
+    .input('introduction', sql.NVarChar(1000), introduction)
+    .input('cvFileUrl', sql.NVarChar(500), cvFileUrl)
+    .input('cvFileName', sql.NVarChar(255), cvFileName)
+    .query(`
+      INSERT INTO team_join_requests (
+        team_id, user_id, full_name, contact_phone, position, skill_level,
+        preferred_jersey_number, height_cm, weight_kg, experience, availability,
+        achievements, introduction, cv_file_url, cv_file_name, status, created_at, updated_at
+      )
+      OUTPUT INSERTED.request_id
+      VALUES (
+        @teamId, @userId, @fullName, @contactPhone, @position, @skillLevel,
+        @preferredJerseyNumber, @heightCm, @weightKg, @experience, @availability,
+        @achievements, @introduction, @cvFileUrl, @cvFileName, 'PENDING', GETDATE(), GETDATE()
+      )
     `);
 
-  // Tự động đóng lời mời đang chờ nếu có
-  await pool
-    .request()
-    .input('teamId', sql.Int, team.team_id)
-    .input('userId', sql.Int, Number(actorUser.id))
-    .query(`
-      UPDATE team_invitations
-      SET status = 'ACCEPTED', responded_at = GETDATE()
-      WHERE team_id = @teamId AND invitee_user_id = @userId AND status = 'PENDING'
-    `);
+  const createdRequestId = ins.recordset[0].request_id;
 
   await createNotificationSafe(pool, {
     userId: team.captain_id,
     type: 'TEAM',
-    link: `/teams?teamId=${team.team_id}`,
-    title: `Thành viên mới gia nhập đội ${team.team_name}`,
-    content: `${actorUser.fullName || 'Một người chơi'} đã tham gia đội "${team.team_name}" bằng mã mời ${cleanCode}.`,
+    link: `/teams?tab=requests&teamId=${cleanTeamId}`,
+    title: `CV mới xin gia nhập đội "${team.team_name}"`,
+    content: `${applicantName} (Vị trí: ${position} · Trình độ: ${skillLevel}) vừa gửi CV cá nhân xin vào đội "${team.team_name}". Hãy xem xét và duyệt hồ sơ!`,
   });
 
-  return getTeamDetail(team.team_id, actorUser);
+  const detailRes = await pool
+    .request()
+    .input('requestId', sql.Int, createdRequestId)
+    .query(`
+      SELECT r.*,
+             t.team_name, t.sport_id, t.level AS team_level, t.home_area AS team_home_area, t.captain_id,
+             s.sport_name,
+             cap.full_name AS captain_name,
+             u.full_name AS applicant_full_name, u.email AS applicant_email, u.phone AS applicant_phone,
+             u.avatar_url AS applicant_avatar, ISNULL(u.reputation_score, 5.0) AS applicant_reputation,
+             u.gender AS applicant_gender, u.dob AS applicant_dob, u.date_of_birth AS applicant_date_of_birth,
+             u.address AS applicant_address, u.bio AS applicant_bio,
+             resp.full_name AS responded_by_name
+      FROM team_join_requests r
+      JOIN teams t ON r.team_id = t.team_id
+      LEFT JOIN sports s ON t.sport_id = s.sport_id
+      LEFT JOIN users cap ON t.captain_id = cap.user_id
+      JOIN users u ON r.user_id = u.user_id
+      LEFT JOIN users resp ON r.responded_by = resp.user_id
+      WHERE r.request_id = @requestId
+    `);
+
+  return mapJoinRequestRow(detailRes.recordset[0]);
+}
+
+export async function getMyTeamJoinRequests(actorUser) {
+  const pool = await getPool();
+  await ensureJoinRequestsSchema(pool);
+
+  const res = await pool
+    .request()
+    .input('userId', sql.Int, Number(actorUser.id))
+    .query(`
+      SELECT r.*,
+             t.team_name, t.sport_id, t.level AS team_level, t.home_area AS team_home_area, t.captain_id,
+             s.sport_name,
+             cap.full_name AS captain_name,
+             u.full_name AS applicant_full_name, u.email AS applicant_email, u.phone AS applicant_phone,
+             u.avatar_url AS applicant_avatar, ISNULL(u.reputation_score, 5.0) AS applicant_reputation,
+             u.gender AS applicant_gender, u.dob AS applicant_dob, u.date_of_birth AS applicant_date_of_birth,
+             u.address AS applicant_address, u.bio AS applicant_bio,
+             resp.full_name AS responded_by_name
+      FROM team_join_requests r
+      JOIN teams t ON r.team_id = t.team_id
+      LEFT JOIN sports s ON t.sport_id = s.sport_id
+      LEFT JOIN users cap ON t.captain_id = cap.user_id
+      JOIN users u ON r.user_id = u.user_id
+      LEFT JOIN users resp ON r.responded_by = resp.user_id
+      WHERE r.user_id = @userId
+      ORDER BY CASE WHEN r.status = 'PENDING' THEN 0 ELSE 1 END, r.created_at DESC
+    `);
+
+  return res.recordset.map(mapJoinRequestRow);
+}
+
+export async function getCaptainTeamJoinRequests(filters = {}, actorUser) {
+  const pool = await getPool();
+  await ensureJoinRequestsSchema(pool);
+
+  const req = pool.request().input('captainId', sql.Int, Number(actorUser.id));
+  const conditions = [
+    "ISNULL(t.status, 'ACTIVE') = 'ACTIVE'",
+    "r.status <> 'CANCELLED'",
+    "(t.captain_id = @captainId OR EXISTS (SELECT 1 FROM team_members tm WHERE tm.team_id = t.team_id AND tm.user_id = @captainId AND tm.role = 'CAPTAIN'))",
+  ];
+
+  if (filters.teamId) {
+    req.input('teamId', sql.Int, Number(filters.teamId));
+    conditions.push('r.team_id = @teamId');
+  }
+  if (filters.status && String(filters.status).toUpperCase() !== 'ALL') {
+    req.input('status', sql.VarChar(20), String(filters.status).toUpperCase());
+    conditions.push('r.status = @status');
+  }
+
+  const res = await req.query(`
+    SELECT r.*,
+           t.team_name, t.sport_id, t.level AS team_level, t.home_area AS team_home_area, t.captain_id,
+           s.sport_name,
+           cap.full_name AS captain_name,
+           u.full_name AS applicant_full_name, u.email AS applicant_email, u.phone AS applicant_phone,
+           u.avatar_url AS applicant_avatar, ISNULL(u.reputation_score, 5.0) AS applicant_reputation,
+           u.gender AS applicant_gender, u.dob AS applicant_dob, u.date_of_birth AS applicant_date_of_birth,
+           u.address AS applicant_address, u.bio AS applicant_bio,
+           resp.full_name AS responded_by_name
+    FROM team_join_requests r
+    JOIN teams t ON r.team_id = t.team_id
+    LEFT JOIN sports s ON t.sport_id = s.sport_id
+    LEFT JOIN users cap ON t.captain_id = cap.user_id
+    JOIN users u ON r.user_id = u.user_id
+    LEFT JOIN users resp ON r.responded_by = resp.user_id
+    WHERE ${conditions.join(' AND ')}
+    ORDER BY CASE WHEN r.status = 'PENDING' THEN 0 ELSE 1 END, r.created_at DESC
+  `);
+
+  return res.recordset.map(mapJoinRequestRow);
+}
+
+export async function getTeamJoinRequestsForCaptain(teamId, actorUser) {
+  const pool = await getPool();
+  await ensureJoinRequestsSchema(pool);
+  await assertTeamManager(pool, teamId, actorUser.id, true);
+
+  const res = await pool
+    .request()
+    .input('teamId', sql.Int, Number(teamId))
+    .query(`
+      SELECT r.*,
+             t.team_name, t.sport_id, t.level AS team_level, t.home_area AS team_home_area, t.captain_id,
+             s.sport_name,
+             cap.full_name AS captain_name,
+             u.full_name AS applicant_full_name, u.email AS applicant_email, u.phone AS applicant_phone,
+             u.avatar_url AS applicant_avatar, ISNULL(u.reputation_score, 5.0) AS applicant_reputation,
+             u.gender AS applicant_gender, u.dob AS applicant_dob, u.date_of_birth AS applicant_date_of_birth,
+             u.address AS applicant_address, u.bio AS applicant_bio,
+             resp.full_name AS responded_by_name
+      FROM team_join_requests r
+      JOIN teams t ON r.team_id = t.team_id
+      LEFT JOIN sports s ON t.sport_id = s.sport_id
+      LEFT JOIN users cap ON t.captain_id = cap.user_id
+      JOIN users u ON r.user_id = u.user_id
+      LEFT JOIN users resp ON r.responded_by = resp.user_id
+      WHERE r.team_id = @teamId AND r.status <> 'CANCELLED'
+      ORDER BY CASE WHEN r.status = 'PENDING' THEN 0 ELSE 1 END, r.created_at DESC
+    `);
+
+  return res.recordset.map(mapJoinRequestRow);
+}
+
+export async function respondToTeamJoinRequest(teamId, requestId, payload = {}, actorUser) {
+  const cleanTeamId = Number(teamId);
+  const cleanRequestId = Number(requestId);
+  if (!cleanTeamId || Number.isNaN(cleanTeamId) || !cleanRequestId || Number.isNaN(cleanRequestId)) {
+    throw new AppError('Mã đội bóng hoặc mã đơn xin gia nhập không hợp lệ.', 400);
+  }
+
+  const rawAction = String(payload.action || '').trim().toUpperCase();
+  const normalizedAction = rawAction === 'ACCEPT' ? 'APPROVE' : rawAction;
+  if (!['APPROVE', 'REJECT'].includes(normalizedAction)) {
+    throw new AppError('Hành động không hợp lệ (chỉ chấp nhận APPROVE hoặc REJECT).', 400);
+  }
+  const responseNote = String(payload.responseNote || payload.note || '').trim().slice(0, 500) || null;
+
+  const pool = await getPool();
+  await ensureJoinRequestsSchema(pool);
+
+  // Chỉ Đội trưởng mới được duyệt / từ chối CV xin vào đội
+  const team = await assertTeamManager(pool, cleanTeamId, actorUser.id, true);
+
+  const tx = new sql.Transaction(pool);
+  await tx.begin(sql.ISOLATION_LEVEL.READ_COMMITTED);
+
+  let targetRequest = null;
+  const nextStatus = normalizedAction === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+
+  try {
+    const reqRes = await new sql.Request(tx)
+      .input('requestId', sql.Int, cleanRequestId)
+      .input('teamId', sql.Int, cleanTeamId)
+      .query(`
+        SELECT r.*, u.full_name AS applicant_full_name
+        FROM team_join_requests r WITH (UPDLOCK, HOLDLOCK)
+        JOIN users u ON r.user_id = u.user_id
+        WHERE r.request_id = @requestId AND r.team_id = @teamId
+      `);
+
+    targetRequest = reqRes.recordset[0];
+    if (!targetRequest) {
+      throw new AppError('Không tìm thấy đơn xin gia nhập đội bóng.', 404);
+    }
+    if (String(targetRequest.status).toUpperCase() !== 'PENDING') {
+      throw new AppError('Đơn xin gia nhập này đã được xử lý trước đó.', 400);
+    }
+
+    if (normalizedAction === 'APPROVE') {
+      const cntRes = await new sql.Request(tx)
+        .input('teamId', sql.Int, cleanTeamId)
+        .query('SELECT COUNT(*) AS cnt FROM team_members WHERE team_id = @teamId');
+      if (Number(cntRes.recordset[0]?.cnt || 0) >= Number(team.max_members || 20)) {
+        throw new AppError(
+          `Đội "${team.team_name}" đã đủ số lượng thành viên tối đa (${team.max_members || 20}).`,
+          400
+        );
+      }
+
+      const memberPosition = targetRequest.position ? String(targetRequest.position).slice(0, 50) : null;
+      const memberJersey =
+        targetRequest.preferred_jersey_number != null ? Number(targetRequest.preferred_jersey_number) : null;
+
+      await new sql.Request(tx)
+        .input('teamId', sql.Int, cleanTeamId)
+        .input('userId', sql.Int, Number(targetRequest.user_id))
+        .input('jersey', sql.Int, memberJersey)
+        .input('position', sql.NVarChar(50), memberPosition)
+        .query(`
+          IF NOT EXISTS (SELECT 1 FROM team_members WHERE team_id = @teamId AND user_id = @userId)
+          INSERT INTO team_members (team_id, user_id, role, jersey_number, position, joined_at)
+          VALUES (@teamId, @userId, 'MEMBER', @jersey, @position, GETDATE())
+        `);
+
+      // Tự động đóng lời mời đang chờ nếu có
+      await new sql.Request(tx)
+        .input('teamId', sql.Int, cleanTeamId)
+        .input('userId', sql.Int, Number(targetRequest.user_id))
+        .query(`
+          UPDATE team_invitations
+          SET status = 'ACCEPTED', responded_at = GETDATE()
+          WHERE team_id = @teamId AND invitee_user_id = @userId AND status = 'PENDING'
+        `);
+    }
+
+    await new sql.Request(tx)
+      .input('requestId', sql.Int, cleanRequestId)
+      .input('status', sql.VarChar(20), nextStatus)
+      .input('responseNote', sql.NVarChar(500), responseNote)
+      .input('respondedBy', sql.Int, Number(actorUser.id))
+      .query(`
+        UPDATE team_join_requests
+        SET status = @status,
+            response_note = @responseNote,
+            responded_by = @respondedBy,
+            responded_at = GETDATE(),
+            updated_at = GETDATE()
+        WHERE request_id = @requestId
+      `);
+
+    await tx.commit();
+  } catch (err) {
+    try {
+      await tx.rollback();
+    } catch {}
+    throw err;
+  }
+
+  await createNotificationSafe(pool, {
+    userId: Number(targetRequest.user_id),
+    type: 'TEAM',
+    link: normalizedAction === 'APPROVE' ? `/teams?teamId=${cleanTeamId}` : '/teams?tab=requests',
+    title:
+      normalizedAction === 'APPROVE'
+        ? `Chúc mừng! Bạn đã được duyệt vào đội "${team.team_name}"`
+        : `Đơn xin gia nhập đội "${team.team_name}" chưa được duyệt`,
+    content:
+      normalizedAction === 'APPROVE'
+        ? `Đội trưởng đã xét duyệt CV cá nhân của bạn vào đội "${team.team_name}".${
+            responseNote ? ` Lời nhắn từ đội trưởng: ${responseNote}` : ''
+          }`
+        : `Đội trưởng đội "${team.team_name}" đã từ chối đơn xin gia nhập của bạn.${
+            responseNote ? ` Lý do: ${responseNote}` : ''
+          }`,
+  });
+
+  const updatedRes = await pool
+    .request()
+    .input('requestId', sql.Int, cleanRequestId)
+    .query(`
+      SELECT r.*,
+             t.team_name, t.sport_id, t.level AS team_level, t.home_area AS team_home_area, t.captain_id,
+             s.sport_name,
+             cap.full_name AS captain_name,
+             u.full_name AS applicant_full_name, u.email AS applicant_email, u.phone AS applicant_phone,
+             u.avatar_url AS applicant_avatar, ISNULL(u.reputation_score, 5.0) AS applicant_reputation,
+             u.gender AS applicant_gender, u.dob AS applicant_dob, u.date_of_birth AS applicant_date_of_birth,
+             u.address AS applicant_address, u.bio AS applicant_bio,
+             resp.full_name AS responded_by_name
+      FROM team_join_requests r
+      JOIN teams t ON r.team_id = t.team_id
+      LEFT JOIN sports s ON t.sport_id = s.sport_id
+      LEFT JOIN users cap ON t.captain_id = cap.user_id
+      JOIN users u ON r.user_id = u.user_id
+      LEFT JOIN users resp ON r.responded_by = resp.user_id
+      WHERE r.request_id = @requestId
+    `);
+
+  return mapJoinRequestRow(updatedRes.recordset[0]);
+}
+
+export async function cancelMyTeamJoinRequest(teamId, requestId, actorUser) {
+  const cleanTeamId = Number(teamId);
+  const cleanRequestId = Number(requestId);
+  if (!cleanTeamId || Number.isNaN(cleanTeamId) || !cleanRequestId || Number.isNaN(cleanRequestId)) {
+    throw new AppError('Mã đội bóng hoặc mã đơn không hợp lệ.', 400);
+  }
+
+  const pool = await getPool();
+  await ensureJoinRequestsSchema(pool);
+
+  const res = await pool
+    .request()
+    .input('requestId', sql.Int, cleanRequestId)
+    .input('teamId', sql.Int, cleanTeamId)
+    .query('SELECT request_id, team_id, user_id, status FROM team_join_requests WHERE request_id = @requestId AND team_id = @teamId');
+
+  const row = res.recordset[0];
+  if (!row) {
+    throw new AppError('Không tìm thấy đơn xin gia nhập đội bóng.', 404);
+  }
+  if (Number(row.user_id) !== Number(actorUser.id)) {
+    throw new AppError('Bạn chỉ có thể hủy đơn xin gia nhập của chính mình.', 403);
+  }
+  if (String(row.status).toUpperCase() !== 'PENDING') {
+    throw new AppError('Chỉ có thể hủy đơn đang ở trạng thái chờ duyệt.', 400);
+  }
+
+  await pool
+    .request()
+    .input('requestId', sql.Int, cleanRequestId)
+    .query(`
+      UPDATE team_join_requests
+      SET status = 'CANCELLED', updated_at = GETDATE()
+      WHERE request_id = @requestId
+    `);
+
+  return {
+    requestId: cleanRequestId,
+    teamId: cleanTeamId,
+    status: 'CANCELLED',
+  };
 }
 
 export async function searchInvitableUsers(query = '', teamId = null) {
@@ -588,7 +1138,7 @@ export async function inviteMemberToTeam(teamId, data = {}, actorUser) {
 
   if (!invitee) {
     throw new AppError(
-      'Không tìm thấy người chơi với Email / SĐT này trên hệ thống SportLink. Bạn cũng có thể chia sẻ Mã mời của đội!',
+      'Không tìm thấy người chơi với Email / SĐT này trên hệ thống SportLink.',
       404
     );
   }

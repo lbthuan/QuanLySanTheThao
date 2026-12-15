@@ -1,4 +1,5 @@
 import sql, { getPool } from '../core/config/db.js';
+import { runTeamJoinRequestMigration } from './migrate_team_join_requests.js';
 
 /**
  * ============================================================================
@@ -369,6 +370,8 @@ export async function runSprint4LuanMigration() {
         `);
     }
   }
+
+  await runTeamJoinRequestMigration(pool);
 
   console.log('✅ Hoàn tất Migration Sprint 4 (Đặng Quang Luân) thành công!');
 }

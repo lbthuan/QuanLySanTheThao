@@ -3,6 +3,7 @@ import { runSprint2Migration } from './migrate_sprint2.js';
 import { runReputationMigration } from './migrate_reputation.js';
 import { runFacilityReviewMigration } from './migrate_facility_reviews.js';
 import { runMatchJoinRequestMigration } from './migrate_match_join_requests.js';
+import { runTeamJoinRequestMigration } from './migrate_team_join_requests.js';
 import { runSprint2Seed } from './seed_sprint2.js';
 import { runSprint4LuanMigration } from './migrate_sprint4_luan.js';
 
@@ -155,7 +156,7 @@ async function ensureCoreTablesExist() {
         [total_price]    DECIMAL(18, 2)    NOT NULL,
         [deposit_amount] DECIMAL(18, 2)    NOT NULL DEFAULT 0.00,
         [status]         VARCHAR(20)       NOT NULL DEFAULT 'PENDING'
-          CHECK ([status] IN ('HOLD', 'PENDING', 'CONFIRMED', 'CHECKED-IN', 'COMPLETED', 'CANCELLED', 'NO-SHOW', 'EXPIRED')),
+          CHECK ([status] IN ('HOLD', 'PENDING', 'CONFIRMED', 'CHECKED-IN', 'PLAYING', 'COMPLETED', 'CANCELLED', 'NO-SHOW', 'EXPIRED')),
         [created_at]     DATETIME          NULL DEFAULT GETDATE(),
         CONSTRAINT [fk_bookings_court] FOREIGN KEY ([court_id]) REFERENCES [dbo].[courts]([court_id]),
         CONSTRAINT [fk_bookings_user]  FOREIGN KEY ([user_id])  REFERENCES [dbo].[users]([user_id]),
@@ -212,6 +213,7 @@ async function main() {
 
   // 7. Migration & seed Sprint 4 (deposit_rate, teams, challenges, ELO...)
   await runSprint4LuanMigration();
+  await runTeamJoinRequestMigration();
 
   console.log('==============================================================');
   console.log('✅ SportLink Docker DB Init hoàn tất thành công!');

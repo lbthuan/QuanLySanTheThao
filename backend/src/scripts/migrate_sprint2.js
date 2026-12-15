@@ -343,7 +343,7 @@ export async function runSprint2Migration() {
         EXEC('ALTER TABLE [dbo].[bookings] DROP CONSTRAINT [' + @bkChkName + ']');
         ALTER TABLE [dbo].[bookings] WITH CHECK ADD CHECK (
           [status]='PENDING' OR [status]='CONFIRMED' OR [status]='CHECKED-IN'
-          OR [status]='COMPLETED' OR [status]='CANCELLED' OR [status]='NO-SHOW'
+          OR [status]='PLAYING' OR [status]='COMPLETED' OR [status]='CANCELLED' OR [status]='NO-SHOW'
         );
       END
     END
@@ -458,7 +458,7 @@ export async function runSprint2Migration() {
         ON [dbo].[bookings] ([status] ASC, [hold_expires_at] ASC);
       END
 
-      -- [Giữ chỗ 10 phút] Mở rộng CHECK constraint trạng thái để cho phép HOLD & EXPIRED
+      -- [Giữ chỗ 10 phút & Trạng thái Đang chơi] Mở rộng CHECK constraint trạng thái cho phép HOLD, PLAYING & EXPIRED
       DECLARE @dropStatusChecks NVARCHAR(MAX) = N'';
       SELECT @dropStatusChecks = @dropStatusChecks
         + N'ALTER TABLE [dbo].[bookings] DROP CONSTRAINT [' + cc.name + N'];'
@@ -472,7 +472,7 @@ export async function runSprint2Migration() {
       END
 
       ALTER TABLE [dbo].[bookings] WITH CHECK ADD CONSTRAINT [CK_bookings_status]
-      CHECK ([status] IN ('HOLD', 'PENDING', 'CONFIRMED', 'CHECKED-IN', 'COMPLETED', 'CANCELLED', 'NO-SHOW', 'EXPIRED'));
+      CHECK ([status] IN ('HOLD', 'PENDING', 'CONFIRMED', 'CHECKED-IN', 'PLAYING', 'COMPLETED', 'CANCELLED', 'NO-SHOW', 'EXPIRED'));
     END
 
     IF EXISTS (SELECT * FROM sys.tables WHERE name = 'transactions')
