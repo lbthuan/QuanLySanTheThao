@@ -22,7 +22,6 @@ import CustomerProfilePage from "./features/customers/CustomerProfilePage";
 import OwnerNotificationsPage from "./features/notifications/OwnerNotificationsPage";
 import { useAuthStore } from "./shared/stores/authStore";
 import NotificationToast from "./shared/components/NotificationToast";
-import GlobalConfirmHost from "./shared/components/GlobalConfirmHost";
 import HelpPages from "./features/support/HelpPages";
 import TeamsPage from "./features/teams/TeamsPage";
 import RankingsChallengesPage from "./features/teams/RankingsChallengesPage";
@@ -54,7 +53,6 @@ export default function App() {
   return (
     <BrowserRouter>
       <NotificationToast />
-      <GlobalConfirmHost />
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />

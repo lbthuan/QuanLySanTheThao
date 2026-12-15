@@ -42,6 +42,32 @@ export async function runSprint4LuanMigration() {
     END
   `);
 
+  // 1b. Nâng cấp bảng legacy (schema cũ Sprint 4 trước đây) nếu thiếu cột bắt buộc của schema mới.
+  //     Chỉ xóa bảng khi bảng đang rỗng để tránh mất dữ liệu.
+  await pool.request().query(`
+    IF OBJECT_ID(N'[dbo].[team_members]', N'U') IS NOT NULL
+       AND (COL_LENGTH('dbo.team_members', 'member_id') IS NULL OR COL_LENGTH('dbo.team_members', 'role') IS NULL)
+    BEGIN
+      IF EXISTS (SELECT 1 FROM [dbo].[team_members])
+      BEGIN
+        DECLARE @tmMsg NVARCHAR(4000) = N'Bảng team_members có dữ liệu nhưng schema cũ (thiếu member_id/role). Hãy sao lưu rồi xử lý thủ công.';
+        THROW 51001, @tmMsg, 1;
+      END
+      DROP TABLE [dbo].[team_members];
+    END
+
+    IF OBJECT_ID(N'[dbo].[team_challenges]', N'U') IS NOT NULL
+       AND COL_LENGTH('dbo.team_challenges', 'opponent_team_id') IS NULL
+    BEGIN
+      IF EXISTS (SELECT 1 FROM [dbo].[team_challenges])
+      BEGIN
+        DECLARE @tcMsg NVARCHAR(4000) = N'Bảng team_challenges có dữ liệu nhưng schema cũ (thiếu opponent_team_id). Hãy sao lưu rồi xử lý thủ công.';
+        THROW 51002, @tcMsg, 1;
+      END
+      DROP TABLE [dbo].[team_challenges];
+    END
+  `);
+
   // 2. S4-08: Đảm bảo bảng [teams], [team_members] đầy đủ cột mở rộng & tạo bảng [team_invitations]
   await pool.request().query(`
     IF NOT EXISTS (SELECT * FROM sys.tables WHERE name = 'teams')

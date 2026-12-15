@@ -12,7 +12,7 @@ export async function getTeams(req, res, next) {
 
 export async function getLeaderboard(req, res, next) {
   try {
-    const data = await teamService.getTeamLeaderboard(req.query || {});
+    const data = await teamService.getTeamLeaderboard(req.query || {}, req.user || null);
     res.json({ success: true, data });
   } catch (err) {
     next(err);

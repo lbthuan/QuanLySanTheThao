@@ -3,12 +3,21 @@ import { Link } from "react-router";
 import { getAllSportsApi } from "../sports/sport.api";
 import { getPublicFacilitiesApi } from "../facilities/facility.api";
 import { fetchMatches, type Match } from "../matches/match.api";
+import { getLeaderboardApi, type LeaderboardEntry } from "../teams/team.api";
 import { formatCurrency } from "../../shared/utils/format";
 import { getLocalTodayIso } from "../../shared/utils/bookingTime";
 import { getMediaUrl, getFirstMediaUrl } from "../../shared/utils/media";
 import SportLinkMap from "./SportLinkMap";
 import AppIcon from "../../shared/components/AppIcon";
-import { ArrowLeft, ArrowRight, Check, Flame, MapPin, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, Flame, MapPin, Trophy, X } from "lucide-react";
+
+const HOME_TIER_STYLES: Record<string, string> = {
+  LEGEND: "bg-amber-100 text-amber-800 border-amber-300",
+  DIAMOND: "bg-cyan-100 text-cyan-800 border-cyan-300",
+  GOLD: "bg-yellow-100 text-yellow-800 border-yellow-300",
+  SILVER: "bg-slate-100 text-slate-700 border-slate-300",
+  BRONZE: "bg-orange-50 text-orange-700 border-orange-200",
+};
 
 // Công thức Haversine tính khoảng cách đường chim bay giữa 2 tọa độ GPS (đơn vị: km)
 export function calculateDistanceKm(
@@ -503,6 +512,11 @@ export default function PlayerHomePage() {
   // ── State Thanh thông báo kèo đang mở dưới thanh điều hướng ───────────────
   const [openMatches, setOpenMatches] = useState<Match[]>([]);
 
+  // ── State Bảng xếp hạng đội bóng (top 10, lọc theo môn) ────────────────────
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [leaderboardLoading, setLeaderboardLoading] = useState<boolean>(true);
+  const [homeSportId, setHomeSportId] = useState<string>("ALL");
+
   // ── State cơ sở đang chọn & phân trang ────────────────────────────────────
   const [selectedFacilityId, setSelectedFacilityId] = useState<number | null>(
     REAL_FACILITIES_SEED[0]?.facility_id ?? null,
@@ -518,6 +532,49 @@ export default function PlayerHomePage() {
         setOpenMatches([]);
       });
   }, []);
+
+  // ── Nạp bảng xếp hạng đội bóng từ Backend (hiển thị top 10) ────────────────
+  useEffect(() => {
+    let cancelled = false;
+    getLeaderboardApi()
+      .then((res) => {
+        if (!cancelled) setLeaderboard(res.leaderboard || []);
+      })
+      .catch(() => {
+        if (!cancelled) setLeaderboard([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLeaderboardLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // ── Danh sách môn có đội trên bảng xếp hạng + top 10 hiển thị ──────────────
+  const leaderboardSports = useMemo(() => {
+    const map = new Map<number, string>();
+    leaderboard.forEach((t) => {
+      if (!map.has(t.sportId)) map.set(t.sportId, t.sportName);
+    });
+    return Array.from(map, ([id, name]) => ({ id, name }));
+  }, [leaderboard]);
+
+  const visibleLeaderboard = useMemo(() => {
+    const filtered =
+      homeSportId === "ALL"
+        ? leaderboard
+        : leaderboard.filter((t) => String(t.sportId) === homeSportId);
+    return filtered.slice(0, 10).map((team, idx) => ({
+      ...team,
+      rank: homeSportId === "ALL" ? team.rank : idx + 1,
+    }));
+  }, [leaderboard, homeSportId]);
+
+  const myLeaderboardTeams = useMemo(
+    () => leaderboard.filter((t) => t.isMember || !!t.myRole),
+    [leaderboard],
+  );
 
   // ── Nạp danh mục thể thao từ Backend ──────────────────────────────────────
   useEffect(() => {
@@ -1138,6 +1195,189 @@ export default function PlayerHomePage() {
               />
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* =======================================================================
+          3.5. BẢNG XẾP HẠNG ĐỘI BÓNG (TOP 10)
+          ======================================================================= */}
+      <section className="w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 pb-14">
+        <div className="bg-white rounded-2xl border border-gray-200/90 shadow-md overflow-hidden">
+          <div className="px-4 sm:px-6 py-4 border-b border-gray-100 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shrink-0">
+                <Trophy className="w-5 h-5" aria-hidden="true" />
+              </span>
+              <div>
+                <h2 className="text-sm sm:text-base font-black text-gray-900 tracking-tight">
+                  Bảng xếp hạng đội bóng
+                </h2>
+                <p className="text-[11px] text-gray-500 font-medium">
+                  Top 10 đội mạnh nhất theo điểm ELO
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/rankings"
+              className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-700 transition"
+            >
+              Xem tất cả <AppIcon icon={ArrowRight} />
+            </Link>
+          </div>
+
+          {!leaderboardLoading && leaderboardSports.length > 1 && (
+            <div className="px-4 sm:px-6 py-3 border-b border-gray-100 flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setHomeSportId("ALL")}
+                className={`px-3 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer ${
+                  homeSportId === "ALL"
+                    ? "bg-gray-900 text-white border-gray-900"
+                    : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"
+                }`}
+              >
+                Tất cả môn
+              </button>
+              {leaderboardSports.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setHomeSportId(String(s.id))}
+                  className={`px-3 py-1 rounded-full text-[11px] font-bold border transition cursor-pointer ${
+                    homeSportId === String(s.id)
+                      ? "bg-gray-900 text-white border-gray-900"
+                      : "bg-white text-gray-600 border-gray-200 hover:bg-gray-50"
+                  }`}
+                >
+                  {s.name}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {!leaderboardLoading && myLeaderboardTeams.length > 0 && (
+            <div className="px-4 sm:px-6 py-3 bg-indigo-50/60 border-b border-indigo-100 space-y-1.5">
+              <div className="text-[11px] font-extrabold uppercase tracking-wide text-indigo-700">
+                Đội của bạn
+              </div>
+              {myLeaderboardTeams.map((team) => (
+                <div
+                  key={team.teamId}
+                  className="flex items-center justify-between gap-2 flex-wrap text-xs"
+                >
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="inline-flex items-center justify-center min-w-8 h-6 px-2 rounded-lg bg-indigo-600 text-white font-black text-[11px]">
+                      #{team.rank}
+                    </span>
+                    <span className="font-extrabold text-gray-900">
+                      {team.teamName}
+                    </span>
+                    <span className="text-gray-500">{team.sportName}</span>
+                  </div>
+                  <span className="font-black text-indigo-700">
+                    {team.points} ELO
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {leaderboardLoading ? (
+            <div className="p-8 text-center text-sm text-gray-500">
+              Đang tải bảng xếp hạng...
+            </div>
+          ) : leaderboard.length === 0 ? (
+            <div className="p-8 text-center text-sm text-gray-500">
+              Chưa có đội bóng nào trong bảng xếp hạng.
+            </div>
+          ) : visibleLeaderboard.length === 0 ? (
+            <div className="p-8 text-center text-sm text-gray-500">
+              Chưa có đội bóng nào ở môn này.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50 text-xs text-gray-500 uppercase">
+                  <tr>
+                    <th className="py-3 px-4 text-left">Hạng</th>
+                    <th className="py-3 px-4 text-left">Đội bóng</th>
+                    <th className="py-3 px-4 text-left">Môn</th>
+                    <th className="py-3 px-4 text-center">Trận</th>
+                    <th className="py-3 px-4 text-center">T / H / B</th>
+                    <th className="py-3 px-4 text-right">Điểm ELO</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {visibleLeaderboard.map((team) => {
+                    const isMyTeam = team.isMember || !!team.myRole;
+                    return (
+                      <tr
+                        key={team.teamId}
+                        className={`transition ${
+                          isMyTeam
+                            ? "bg-indigo-50/60 hover:bg-indigo-50"
+                            : "hover:bg-blue-50/30"
+                        }`}
+                      >
+                        <td className="py-3 px-4">
+                          <span
+                            className={`inline-flex items-center justify-center w-7 h-7 rounded-lg text-xs font-black ${
+                              team.rank === 1
+                                ? "bg-amber-100 text-amber-800 border border-amber-300"
+                                : team.rank === 2
+                                  ? "bg-slate-100 text-slate-700 border border-slate-300"
+                                  : team.rank === 3
+                                    ? "bg-orange-50 text-orange-700 border border-orange-200"
+                                    : "bg-gray-100 text-gray-600"
+                            }`}
+                          >
+                            #{team.rank}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-extrabold text-gray-900">
+                              {team.teamName}
+                            </span>
+                            {isMyTeam && (
+                              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-black bg-indigo-600 text-white">
+                                Đội của bạn
+                              </span>
+                            )}
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                HOME_TIER_STYLES[team.tier?.code || "BRONZE"] ||
+                                HOME_TIER_STYLES.BRONZE
+                              }`}
+                            >
+                              {team.tier?.name || "Đồng"}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-gray-500">
+                            Đội trưởng: {team.captainName} · {team.memberCount} thành viên
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 text-xs font-semibold text-blue-700 whitespace-nowrap">
+                          {team.sportName}
+                        </td>
+                        <td className="py-3 px-4 text-center font-semibold">
+                          {team.matchesPlayed}
+                        </td>
+                        <td className="py-3 px-4 text-center text-xs font-bold whitespace-nowrap">
+                          <span className="text-emerald-600">{team.wins}</span> /{" "}
+                          <span className="text-gray-500">{team.draws}</span> /{" "}
+                          <span className="text-red-500">{team.losses}</span>
+                        </td>
+                        <td className="py-3 px-4 text-right font-black text-indigo-700 text-base">
+                          {team.points}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </section>
 
