@@ -18,12 +18,32 @@
  * ============================================================================
  */
 
+process.env.MAIL_MODE = 'log';
+process.env.OTP_RESEND_COOLDOWN_SECONDS = '0';
+
 import { getPool } from '../core/config/db.js';
 import { runSprint2Migration } from './migrate_sprint2.js';
+import { validateRealVietnamPhone } from '../core/utils/phoneValidator.js';
+import { getCapturedMailsForTest } from '../core/services/mail.service.js';
 import * as authService from '../modules/auth/auth.service.js';
 import * as bookingService from '../modules/bookings/booking.service.js';
 import * as facilityService from '../modules/facilities/facility.service.js';
 import * as courtService from '../modules/courts/court.service.js';
+
+function makeValidSprint3Phone(seed) {
+  const base = String(seed).slice(-7);
+  if (validateRealVietnamPhone(`098${base}`).valid) return `098${base}`;
+  return '0983746295';
+}
+
+function getLatestCapturedOtp(email, purpose) {
+  const clean = email.toLowerCase();
+  const mails = getCapturedMailsForTest();
+  const hit = [...mails].reverse().find(
+    (m) => String(m.to || '').toLowerCase() === clean && m.meta?.purpose === purpose
+  );
+  return hit?.meta?.otp || null;
+}
 
 let passed = 0;
 let failed = 0;
@@ -56,7 +76,7 @@ async function runTests() {
   const pool = await getPool();
   const ts = Date.now();
   const testEmail = `player.s3huu.${ts}@sportlink.vn`;
-  const testPhone = `098${String(ts).slice(-7)}`;
+  const testPhone = makeValidSprint3Phone(ts);
 
   // Lấy 1 sân đang ACTIVE và Owner của sân đó để test
   const courtRes = await pool.request().query(`
@@ -82,11 +102,16 @@ async function runTests() {
     // ========================================================================
     console.log('--- [1] S3-01 (WBS 4.1.1): Đăng ký & Quên mật khẩu cho Người chơi ---');
 
-    const regResult = await authService.register({
+    await authService.requestRegisterOtp({
       fullName: 'Trần Hữu Player S3',
       email: testEmail,
       phone: testPhone,
       password: 'Password@123',
+    });
+    const regOtp = getLatestCapturedOtp(testEmail, 'REGISTER');
+    const regResult = await authService.verifyRegisterOtp({
+      email: testEmail,
+      otp: regOtp,
     });
 
     testPlayerId = Number(regResult.user.id);
@@ -94,7 +119,7 @@ async function runTests() {
       Boolean(regResult.token) &&
         testPlayerId > 0 &&
         String(regResult.user.role).toUpperCase() === 'PLAYER',
-      'S3-01.1: Đăng ký tài khoản Người chơi trả về JWT Token & thông tin User đầy đủ'
+      'S3-01.1: Đăng ký tài khoản Người chơi (xác thực Email OTP & SĐT thật) trả về JWT Token & thông tin User đầy đủ'
     );
 
     const welcomeNotifs = await authService.getUserNotifications(testPlayerId);
@@ -106,19 +131,10 @@ async function runTests() {
     );
 
     const forgotRes = await authService.forgotPassword({ identifier: testEmail });
-    const otpCode = forgotRes?.sandboxOtp || forgotRes?.demoOtp;
+    const otpCode = getLatestCapturedOtp(testEmail, 'FORGOT_PASSWORD');
     assert(
       forgotRes && /^\d{6}$/.test(String(otpCode)),
-      `S3-01.3: Yêu cầu Quên mật khẩu bằng Email/SĐT sinh mã OTP 6 chữ số (${otpCode})`
-    );
-
-    const verifyRes = await authService.verifyResetOtp({
-      identifier: testEmail,
-      otp: otpCode,
-    });
-    assert(
-      verifyRes && (verifyRes.valid === true || verifyRes.verified === true),
-      'S3-01.4: Xác thực mã OTP hợp lệ và còn hạn thành công'
+      `S3-01.3: Yêu cầu Quên mật khẩu bằng Email/SĐT gửi mã OTP 6 chữ số qua Email (${otpCode})`
     );
 
     let wrongOtpBlocked = false;
@@ -129,14 +145,23 @@ async function runTests() {
     }
     assert(wrongOtpBlocked, 'S3-01.5: Chặn mã OTP không chính xác với lỗi 400');
 
-    const resetRes = await authService.resetPassword({
+    const verifyRes = await authService.verifyResetOtp({
       identifier: testEmail,
       otp: otpCode,
+    });
+    assert(
+      verifyRes && verifyRes.valid === true && Boolean(verifyRes.resetToken),
+      'S3-01.4: Xác thực mã OTP hợp lệ và cấp resetToken thành công'
+    );
+
+    const resetRes = await authService.resetPassword({
+      identifier: testEmail,
+      resetToken: verifyRes.resetToken,
       newPassword: 'NewPassword@456',
     });
     assert(
       resetRes && resetRes.success === true,
-      'S3-01.6: Đặt lại mật khẩu mới bằng OTP thành công & thu hồi OTP cũ'
+      'S3-01.6: Đặt lại mật khẩu mới bằng resetToken OTP thành công & thu hồi OTP cũ'
     );
 
     const loginWithNewPwd = await authService.login({
@@ -183,13 +208,16 @@ async function runTests() {
       'S3-02.2: Cập nhật thông tin hồ sơ Người chơi (Họ tên, Giới tính, Ngày sinh, Địa chỉ, Môn yêu thích, Bio) & đồng bộ CRM'
     );
 
+    await authService.requestChangePasswordOtp(testPlayerId);
+    const changeOtp = getLatestCapturedOtp(testEmail, 'CHANGE_PASSWORD');
     const changePwdRes = await authService.changePassword(testPlayerId, {
       currentPassword: 'NewPassword@456',
       newPassword: 'FinalPassword@789',
+      otp: changeOtp,
     });
     assert(
       changePwdRes && changePwdRes.success === true,
-      'S3-02.3: Đổi mật khẩu trong trang Hồ sơ người chơi thành công'
+      'S3-02.3: Đặt lại / Đổi mật khẩu trong trang Hồ sơ người chơi (qua Email OTP) thành công'
     );
 
     // ========================================================================

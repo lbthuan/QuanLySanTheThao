@@ -75,6 +75,16 @@ services:
       JWT_SECRET: ${JWT_SECRET:-sportlink_docker_jwt_secret_2026}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
       PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:-sportlink_payment_hmac_secret_2026}
+      MAIL_MODE: ${MAIL_MODE:-smtp}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-SportLink <no-reply@sportlink.vn>}
+      OTP_EXPIRES_MINUTES: ${OTP_EXPIRES_MINUTES:-5}
+      OTP_RESEND_COOLDOWN_SECONDS: ${OTP_RESEND_COOLDOWN_SECONDS:-60}
+      OTP_MAX_ATTEMPTS: ${OTP_MAX_ATTEMPTS:-5}
     ports:
       - "${BACKEND_PORT:-3000}:3000"
     volumes:

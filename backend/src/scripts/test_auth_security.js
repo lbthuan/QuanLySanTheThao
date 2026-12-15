@@ -1,7 +1,29 @@
+process.env.MAIL_MODE = 'log';
+process.env.OTP_RESEND_COOLDOWN_SECONDS = '0';
+
 import assert from 'node:assert';
 import jwt from 'jsonwebtoken';
 import { getPool } from '../core/config/db.js';
-import { register, googleLogin } from '../modules/auth/auth.service.js';
+import { requestRegisterOtp, register, googleLogin } from '../modules/auth/auth.service.js';
+import { validateRealVietnamPhone } from '../core/utils/phoneValidator.js';
+import { getCapturedMailsForTest } from '../core/services/mail.service.js';
+
+function makeValidTestPhone() {
+  for (let i = 0; i < 200; i++) {
+    const candidate = `097${Math.floor(1000000 + Math.random() * 8999999)}`;
+    if (validateRealVietnamPhone(candidate).valid) return candidate;
+  }
+  return '0973846291';
+}
+
+async function registerViaEmailOtp(payload) {
+  await requestRegisterOtp(payload);
+  const mails = getCapturedMailsForTest();
+  const mail = [...mails].reverse().find(
+    (m) => String(m.to || '').toLowerCase() === payload.email.toLowerCase() && m.meta?.purpose === 'REGISTER'
+  );
+  return register({ ...payload, otp: mail?.meta?.otp });
+}
 
 /**
  * ============================================================================
@@ -82,11 +104,11 @@ async function run() {
 
   // ---------------------------------------------------------------- register
   const adminAttemptEmail = emailOf('admin');
-  const adminAttempt = await register({
+  const adminAttempt = await registerViaEmailOtp({
     fullName: 'Kẻ Tự Nâng Quyền',
     email: adminAttemptEmail,
     password: 'password123',
-    phone: `09${Math.floor(10000000 + Math.random() * 90000000)}`,
+    phone: makeValidTestPhone(),
     role: 'ADMIN',
   });
   const adminAttemptDb = await getDbRole(adminAttemptEmail);
@@ -97,11 +119,11 @@ async function run() {
   );
 
   const ownerAttemptEmail = emailOf('owner');
-  const ownerAttempt = await register({
+  const ownerAttempt = await registerViaEmailOtp({
     fullName: 'Kẻ Tự Nhận Chủ Sân',
     email: ownerAttemptEmail,
     password: 'password123',
-    phone: `09${Math.floor(10000000 + Math.random() * 90000000)}`,
+    phone: makeValidTestPhone(),
     role: 'owner',
   });
   const ownerAttemptDb = await getDbRole(ownerAttemptEmail);

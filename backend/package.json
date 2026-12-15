@@ -12,6 +12,7 @@
     "db:migrate:joinrequests": "node --env-file=.env src/scripts/migrate_match_join_requests.js",
     "db:migrate:teamrequests": "node --env-file=.env src/scripts/migrate_team_join_requests.js",
     "db:migrate:sprint4": "node --env-file=.env src/scripts/migrate_sprint4_luan.js",
+    "db:migrate:auth-otp": "node --env-file=.env src/scripts/migrate_auth_otp.js",
     "db:init:docker": "node src/scripts/docker_init_db.js",
     "db:seed": "node --env-file=.env src/scripts/seed_sprint2.js",
     "test:sprint2": "node --env-file=.env src/scripts/test_sprint2_specs.js",
@@ -20,8 +21,9 @@
     "test:s207": "node --env-file=.env src/scripts/test_s2_07_pricing.js",
     "test:tc04": "node --env-file=.env src/scripts/test_tc04_rbac.js",
     "test:auth": "node --env-file=.env src/scripts/test_auth_security.js",
+    "test:auth:otp": "node --env-file=.env src/scripts/test_auth_otp_phone.js",
     "test:s3huu": "node --env-file=.env src/scripts/test_sprint3_huu.js",
-"test:notifications": "node --env-file=.env src/scripts/test_notifications.js",
+    "test:notifications": "node --env-file=.env src/scripts/test_notifications.js",
     "test:s4luan": "node --env-file=.env src/scripts/test_sprint4_luan.js",
     "test:tc05": "node --env-file=.env src/scripts/test_sprint4_luan.js",
     "test:s4huu": "node --env-file=.env src/scripts/test_sprint4_huu.js",
@@ -33,7 +35,9 @@
     "dotenv": "^16.4.5",
     "express": "^5.0.0",
     "jsonwebtoken": "^9.0.2",
+    "libphonenumber-js": "^1.13.18",
     "mssql": "^11.0.1",
-    "multer": "^2.5.0"
+    "multer": "^2.5.0",
+    "nodemailer": "^10.6.7"
   }
 }
